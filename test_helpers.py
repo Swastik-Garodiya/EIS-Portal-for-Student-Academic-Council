@@ -1,0 +1,154 @@
+"""In-process WSGI HTTP test client with cookie jar, CSRF extraction, and multipart helpers."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import tempfile
+import uuid
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
+
+from app import create_app
+from council_portal.config import PortalConfig
+from council_portal.db import get_connection, transaction
+from council_portal.seeds import seed_all
+
+
+class WSGIClient:
+    def __init__(self, app, cookies: dict[str, str] | None = None) -> None:
+        self.app = app
+        self.cookies: dict[str, str] = cookies or {}
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        data: dict[str, Any] | list[tuple[str, str]] | None = None,
+        files: dict[str, tuple[str, bytes]] | None = None,
+        json_body: dict[str, Any] | None = None,
+        follow_redirects: bool = False,
+    ) -> tuple[int, dict[str, str], bytes]:
+        query_str = ""
+        if "?" in path:
+            path, query_str = path.split("?", 1)
+
+        body = b""
+        content_type = ""
+        if json_body is not None:
+            body = json.dumps(json_body).encode("utf-8")
+            content_type = "application/json"
+        elif files:
+            boundary = f"----EuroBoundary{uuid.uuid4().hex}"
+            parts: list[bytes] = []
+            items = data.items() if isinstance(data, dict) else (data or [])
+            for k, v in items:
+                vals = v if isinstance(v, list) else [v]
+                for item_v in vals:
+                    parts.append(
+                        f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{item_v}\r\n'.encode("utf-8")
+                    )
+            for k, (fname, fbytes) in files.items():
+                parts.append(
+                    f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"; filename="{fname}"\r\n'
+                    f'Content-Type: application/octet-stream\r\n\r\n'.encode("utf-8")
+                    + fbytes
+                    + b"\r\n"
+                )
+            parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+            body = b"".join(parts)
+            content_type = f"multipart/form-data; boundary={boundary}"
+        elif data is not None:
+            body = urlencode(data, doseq=True).encode("utf-8")
+            content_type = "application/x-www-form-urlencoded"
+
+        environ: dict[str, Any] = {
+            "REQUEST_METHOD": method.upper(),
+            "PATH_INFO": path,
+            "QUERY_STRING": query_str,
+            "SERVER_NAME": "127.0.0.1",
+            "SERVER_PORT": "8000",
+            "REMOTE_ADDR": "127.0.0.1",
+            "wsgi.input": io.BytesIO(body),
+            "CONTENT_LENGTH": str(len(body)),
+        }
+        if content_type:
+            environ["CONTENT_TYPE"] = content_type
+        if self.cookies:
+            environ["HTTP_COOKIE"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+
+        captured: dict[str, Any] = {}
+
+        def start_response(status: str, headers: list[tuple[str, str]]) -> None:
+            captured["status"] = int(status.split(" ", 1)[0])
+            captured["headers"] = headers
+
+        chunks = self.app.handle_wsgi(environ, start_response)
+        resp_body = b"".join(chunks)
+        headers_dict: dict[str, str] = {}
+        for k, v in captured.get("headers", []):
+            lk = k.lower()
+            if lk == "set-cookie":
+                c_part = v.split(";", 1)[0]
+                if "=" in c_part:
+                    ck, cv = c_part.split("=", 1)
+                    if cv == "":
+                        self.cookies.pop(ck.strip(), None)
+                    else:
+                        self.cookies[ck.strip()] = cv.strip()
+            else:
+                headers_dict[lk] = v
+
+        status_code = captured["status"]
+        if follow_redirects and status_code in (301, 302, 303, 307, 308) and "location" in headers_dict:
+            return self.request("GET", headers_dict["location"], follow_redirects=True)
+        return status_code, headers_dict, resp_body
+
+    def get(self, path: str, follow_redirects: bool = False) -> tuple[int, dict[str, str], str]:
+        code, hdrs, body = self.request("GET", path, follow_redirects=follow_redirects)
+        return code, hdrs, body.decode("utf-8", errors="replace")
+
+    def post(
+        self,
+        path: str,
+        *,
+        data: dict[str, Any] | list[tuple[str, str]] | None = None,
+        files: dict[str, tuple[str, bytes]] | None = None,
+        json_body: dict[str, Any] | None = None,
+        follow_redirects: bool = False,
+    ) -> tuple[int, dict[str, str], str]:
+        code, hdrs, body = self.request("POST", path, data=data, files=files, json_body=json_body, follow_redirects=follow_redirects)
+        return code, hdrs, body.decode("utf-8", errors="replace")
+
+    def login(self, council_id: str, password: str = "Council@2026") -> str:
+        code, hdrs, text = self.post("/council/login", data={"council_id": council_id, "password": password}, follow_redirects=True)
+        assert code == 200, f"Login failed for {council_id}: {code} {text[:200]}"
+        return self.csrf_token()
+
+    def csrf_token(self) -> str:
+        _, _, html_text = self.get("/council")
+        m = re.search(r'name="csrf_token" value="([^"]+)"', html_text)
+        assert m, "CSRF token not found in /council"
+        return m.group(1)
+
+
+def make_test_env() -> tuple[PortalConfig, Any, tempfile.TemporaryDirectory]:
+    tmp = tempfile.TemporaryDirectory()
+    root = Path(tmp.name)
+    cfg = PortalConfig(
+        db_path=root / "test.db",
+        upload_dir=root / "uploads",
+        mailbox_dir=root / "mailbox",
+        secret_key="test-secret-key-for-unit-tests",
+    )
+    app = create_app(cfg)
+    conn = get_connection(cfg.db_path)
+    try:
+        with transaction(conn):
+            seed_all(conn, cfg, include_fixtures=True)
+    finally:
+        conn.close()
+    return cfg, app, tmp
