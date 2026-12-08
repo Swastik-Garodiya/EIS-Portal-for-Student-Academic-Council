@@ -1,0 +1,9 @@
+{
+  "scripts": {
+    "build": "python -m compileall -q app.py council_portal"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.18",
+    "@neon/env": "^2.1.21"
+  }
+}

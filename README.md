@@ -17,14 +17,14 @@ Test fixture password for seeded accounts: `Council@2026`.
    python -m venv .venv
    .venv\Scripts\pip install -r requirements.txt
    ```
-2. Set `EUROTOOLS_DATABASE_URL` (or `DATABASE_URL`), e.g.:
+2. Set `DATABASE_URL` (preferred, including Neon) or the local-development fallback `EUROTOOLS_DATABASE_URL`, e.g.:
    ```powershell
    $env:EUROTOOLS_DATABASE_URL = "postgresql://postgres:<password>@localhost:5432/eurotools"
    .venv\Scripts\python app.py init-db
    .venv\Scripts\python app.py seed
    .venv\Scripts\python app.py serve --host 127.0.0.1 --port 8000
    ```
-When `EUROTOOLS_DATABASE_URL` / `DATABASE_URL` is unset, the portal falls back to local SQLite (`data/eurotools.db`).
+When `DATABASE_URL` / `EUROTOOLS_DATABASE_URL` is unset, the portal falls back to local SQLite (`data/eurotools.db`). If both are set, `DATABASE_URL` takes precedence so a platform-provided Neon connection is used.
 
 ## Running Automated Tests
 ```powershell

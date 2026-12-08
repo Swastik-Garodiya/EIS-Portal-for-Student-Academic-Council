@@ -118,7 +118,9 @@ MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 
 @dataclass
 class PortalConfig:
-    database_url: str = field(default_factory=lambda: os.environ.get("EUROTOOLS_DATABASE_URL") or os.environ.get("DATABASE_URL", ""))
+    # Prefer the standard platform-provided URL (Neon exposes DATABASE_URL).
+    # Keep the legacy project-specific variable as a local development fallback.
+    database_url: str = field(default_factory=lambda: os.environ.get("DATABASE_URL") or os.environ.get("EUROTOOLS_DATABASE_URL", ""))
     db_path: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_DB_PATH", str(BASE_DIR / "data" / "eurotools.db"))))
     upload_dir: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_UPLOAD_DIR", str(BASE_DIR / "data" / "private_uploads"))))
     mailbox_dir: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_MAILBOX_DIR", str(BASE_DIR / "data" / "test_mailbox"))))
