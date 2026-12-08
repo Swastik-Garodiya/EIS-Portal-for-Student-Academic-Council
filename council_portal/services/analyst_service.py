@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-import sqlite3
+from council_portal.config import DEFAULT_SLOT_TIMES, IST, PortalConfig
+from council_portal.db import DbConnection, transaction, utc_now_iso
 import uuid
 from datetime import datetime
 from typing import Any
 
-from council_portal.config import DEFAULT_SLOT_TIMES, IST, PortalConfig
-from council_portal.db import transaction, utc_now_iso
 from council_portal.domain import (
     count_words,
     is_after_cutoff,
@@ -28,7 +27,7 @@ class CutoffError(Exception):
 
 
 def assign_induction_case(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -115,7 +114,7 @@ def assign_induction_case(
 
 
 def auto_assign_all_induction_cases(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
 ) -> list[str]:
@@ -150,7 +149,7 @@ def auto_assign_all_induction_cases(
 
 
 def release_induction_mapping(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     assignment_ids: list[str] | None = None,
@@ -225,7 +224,7 @@ def can_view_induction_assignment(ctx: UserContext, assignment: dict[str, Any]) 
 
 
 def save_induction_draft(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     ctx: UserContext,
     *,
     assignment_id: str,
@@ -261,7 +260,7 @@ def save_induction_draft(
 
 
 def submit_induction_response(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -369,7 +368,7 @@ def submit_induction_response(
 
 
 def reopen_induction_cutoff(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     ctx: UserContext,
     *,
     assignment_id: str,
@@ -402,7 +401,7 @@ def reopen_induction_cutoff(
 
 # Fieldwork Observations & Multi-Visit Reports
 def schedule_observation_visit(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -512,7 +511,7 @@ def schedule_observation_visit(
 
 
 def save_observation_notes(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -592,7 +591,7 @@ def save_observation_notes(
 
 
 def create_combined_report(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -691,7 +690,7 @@ def create_combined_report(
     return report_id
 
 
-def claim_observation_report(conn: sqlite3.Connection, ctx: UserContext, report_id: str) -> None:
+def claim_observation_report(conn: DbConnection, ctx: UserContext, report_id: str) -> None:
     if not (ctx.has_effective_role("research_sec") or ctx.is_leadership):
         raise PermissionError("Only Research secretaries or Leadership can claim analyst reports.")
     now = utc_now_iso()
@@ -729,7 +728,7 @@ def claim_observation_report(conn: sqlite3.Connection, ctx: UserContext, report_
 
 
 def post_report_clarification(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -794,7 +793,7 @@ def post_report_clarification(
 
 
 def escalate_observation_report(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -845,7 +844,7 @@ def escalate_observation_report(
 
 
 def record_report_outcome_and_close(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,

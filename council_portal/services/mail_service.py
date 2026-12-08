@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import json
 import smtplib
-import sqlite3
 import uuid
 from email.message import EmailMessage
 from typing import Any, Callable
 
 from council_portal.config import PortalConfig
-from council_portal.db import get_setting, set_setting, utc_now_iso
+from council_portal.db import DbConnection, get_setting, set_setting, utc_now_iso
 
 
-def get_active_role_person_ids(conn: sqlite3.Connection, academic_year: str, role_codes: list[str]) -> list[str]:
+def get_active_role_person_ids(conn: DbConnection, academic_year: str, role_codes: list[str]) -> list[str]:
     if not role_codes:
         return []
     placeholders = ",".join("?" for _ in role_codes)
@@ -34,7 +33,7 @@ def get_active_role_person_ids(conn: sqlite3.Connection, academic_year: str, rol
 
 
 def enqueue_mail_events(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     *,
     event_type: str,
@@ -105,11 +104,12 @@ def enqueue_mail_events(
             # Record immediately as failed in operations queue without blocking portal workflow
             cur = conn.execute(
                 """
-                INSERT OR IGNORE INTO mail_events (
+                INSERT INTO mail_events (
                     mail_id, event_type, event_key, recipient_person_id, recipient_email,
                     sender_address, subject, body_text, deep_link, due_date,
                     status, attempts, last_error, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'failed', 1, 'Missing or invalid recipient email address', ?)
+                ON CONFLICT DO NOTHING
                 """,
                 (
                     mail_id,
@@ -131,11 +131,12 @@ def enqueue_mail_events(
 
         cur = conn.execute(
             """
-            INSERT OR IGNORE INTO mail_events (
+            INSERT INTO mail_events (
                 mail_id, event_type, event_key, recipient_person_id, recipient_email,
                 sender_address, subject, body_text, deep_link, due_date,
                 status, attempts, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?)
+            ON CONFLICT DO NOTHING
             """,
             (
                 mail_id,
@@ -156,15 +157,15 @@ def enqueue_mail_events(
     return created_ids
 
 
-def is_mail_paused(conn: sqlite3.Connection) -> bool:
+def is_mail_paused(conn: DbConnection) -> bool:
     return get_setting(conn, "pause_outgoing_mail", "0") == "1"
 
 
-def set_mail_paused(conn: sqlite3.Connection, paused: bool, actor_person_id: str) -> None:
+def set_mail_paused(conn: DbConnection, paused: bool, actor_person_id: str) -> None:
     set_setting(conn, "pause_outgoing_mail", "1" if paused else "0", actor_person_id)
 
 
-def _send_via_fixture_mailbox(config: PortalConfig, mail_row: sqlite3.Row) -> str:
+def _send_via_fixture_mailbox(config: PortalConfig, mail_row: Any) -> str:
     config.mailbox_dir.mkdir(parents=True, exist_ok=True)
     log_path = config.mailbox_dir / "delivered_emails.jsonl"
     record = {
@@ -185,7 +186,7 @@ def _send_via_fixture_mailbox(config: PortalConfig, mail_row: sqlite3.Row) -> st
     return f"fixture-{mail_row['mail_id']}"
 
 
-def _send_via_smtp(config: PortalConfig, mail_row: sqlite3.Row) -> str:
+def _send_via_smtp(config: PortalConfig, mail_row: Any) -> str:
     if not config.smtp_host:
         raise RuntimeError("SMTP transport configured but EUROTOOLS_SMTP_HOST is empty.")
     msg = EmailMessage()
@@ -202,11 +203,11 @@ def _send_via_smtp(config: PortalConfig, mail_row: sqlite3.Row) -> str:
 
 
 def process_pending_mail(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     *,
     limit: int = 50,
-    transport_override: Callable[[sqlite3.Row], tuple[str, str]] | None = None,
+    transport_override: Callable[[Any], tuple[str, str]] | None = None,
 ) -> dict[str, int]:
     """Process pending (and retryable failed) mail jobs. Skips ambiguous jobs pending reconciliation."""
     if is_mail_paused(conn):
@@ -289,7 +290,7 @@ def process_pending_mail(
     return stats
 
 
-def retry_failed_mail(conn: sqlite3.Connection, mail_id: str) -> bool:
+def retry_failed_mail(conn: DbConnection, mail_id: str) -> bool:
     """Re-queue a failed mail event (never blindly retries 'ambiguous' without reconciliation)."""
     cur = conn.execute(
         """
@@ -303,7 +304,7 @@ def retry_failed_mail(conn: sqlite3.Connection, mail_id: str) -> bool:
 
 
 def reconcile_ambiguous_mail(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     mail_id: str,
     resolution: str,
     provider_ref: str = "",
@@ -332,7 +333,7 @@ def reconcile_ambiguous_mail(
     return cur.rowcount > 0
 
 
-def list_mail_events(conn: sqlite3.Connection, status_filter: str = "", limit: int = 100) -> list[dict[str, Any]]:
+def list_mail_events(conn: DbConnection, status_filter: str = "", limit: int = 100) -> list[dict[str, Any]]:
     if status_filter:
         rows = conn.execute(
             """

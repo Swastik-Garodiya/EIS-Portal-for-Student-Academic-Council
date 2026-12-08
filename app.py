@@ -42,7 +42,7 @@ def create_app(config: PortalConfig | None = None) -> Router:
 
 def _mail_worker_loop(config: PortalConfig, stop_event: threading.Event, interval_sec: float = 5.0) -> None:
     while not stop_event.wait(interval_sec):
-        conn = get_connection(config.db_path)
+        conn = get_connection(config)
         try:
             with transaction(conn):
                 process_pending_mail(conn, config)
@@ -54,12 +54,13 @@ def _mail_worker_loop(config: PortalConfig, stop_event: threading.Event, interva
 
 def cmd_init_db(config: PortalConfig) -> None:
     applied = apply_migrations(config)
-    print(f"Migrations applied: {applied or 'up to date'} (DB: {config.db_path})")
+    target_desc = "PostgreSQL (EUROTOOLS_DATABASE_URL / DATABASE_URL)" if config.is_postgres else str(config.db_path)
+    print(f"Migrations applied: {applied or 'up to date'} (DB: {target_desc})")
 
 
 def cmd_seed(config: PortalConfig, fixtures: bool = True) -> None:
     apply_migrations(config)
-    conn = get_connection(config.db_path)
+    conn = get_connection(config)
     try:
         with transaction(conn):
             res = seed_all(conn, config, include_fixtures=fixtures)
@@ -70,7 +71,7 @@ def cmd_seed(config: PortalConfig, fixtures: bool = True) -> None:
 
 def cmd_worker(config: PortalConfig) -> None:
     apply_migrations(config)
-    conn = get_connection(config.db_path)
+    conn = get_connection(config)
     try:
         with transaction(conn):
             stats = process_pending_mail(conn, config)
@@ -83,7 +84,15 @@ def cmd_backup(config: PortalConfig, dest_dir: Path) -> None:
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     snap = dest_dir / f"eurotools_snapshot_{ts}"
     snap.mkdir(parents=True, exist_ok=True)
-    if config.db_path.exists():
+    if config.is_postgres:
+        import subprocess
+
+        dump_file = snap / "eurotools_postgres.dump"
+        pg_dump_bin = shutil.which("pg_dump")
+        if not pg_dump_bin:
+            raise SystemExit("PostgreSQL backup requires 'pg_dump' on PATH.")
+        subprocess.run([pg_dump_bin, "-Fc", "-f", str(dump_file), config.database_url], check=True)
+    elif config.db_path.exists():
         shutil.copy2(config.db_path, snap / config.db_path.name)
     if config.upload_dir.exists():
         shutil.copytree(config.upload_dir, snap / "private_uploads", dirs_exist_ok=True)
@@ -91,7 +100,7 @@ def cmd_backup(config: PortalConfig, dest_dir: Path) -> None:
 
 
 def cmd_reset_senior(config: PortalConfig, target_council_id: str, new_password: str) -> None:
-    conn = get_connection(config.db_path)
+    conn = get_connection(config)
     try:
         row = conn.execute("SELECT person_id FROM persons WHERE council_id = ?", (target_council_id,)).fetchone()
         if not row:

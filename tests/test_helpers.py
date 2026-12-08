@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from app import create_app
 from council_portal.config import PortalConfig
@@ -135,20 +136,56 @@ class WSGIClient:
         return m.group(1)
 
 
-def make_test_env() -> tuple[PortalConfig, Any, tempfile.TemporaryDirectory]:
+class _TestEnvGuard:
+    def __init__(self, tmp: tempfile.TemporaryDirectory, base_pg_url: str = "", schema_name: str = "") -> None:
+        self._tmp = tmp
+        self._base_pg_url = base_pg_url
+        self._schema_name = schema_name
+
+    def cleanup(self) -> None:
+        if self._base_pg_url and self._schema_name:
+            import psycopg
+
+            with psycopg.connect(self._base_pg_url, autocommit=True) as conn:
+                conn.execute(f'DROP SCHEMA IF EXISTS "{self._schema_name}" CASCADE')
+        self._tmp.cleanup()
+
+
+def make_test_env() -> tuple[PortalConfig, Any, _TestEnvGuard]:
     tmp = tempfile.TemporaryDirectory()
     root = Path(tmp.name)
-    cfg = PortalConfig(
-        db_path=root / "test.db",
-        upload_dir=root / "uploads",
-        mailbox_dir=root / "mailbox",
-        secret_key="test-secret-key-for-unit-tests",
-    )
+    use_pg = os.environ.get("EUROTOOLS_TEST_POSTGRES", "") == "1"
+    if use_pg:
+        import psycopg
+
+        base_url = os.environ.get("EUROTOOLS_DATABASE_URL", "postgresql://eurotools:eurotools_dev@127.0.0.1:5432/eurotools").split("?")[0]
+        schema = f"test_{uuid.uuid4().hex[:12]}"
+        with psycopg.connect(base_url, autocommit=True) as pg_conn:
+            pg_conn.execute(f'CREATE SCHEMA "{schema}"')
+        db_url = f"{base_url}?options={quote(f'-c search_path={schema}')}"
+        cfg = PortalConfig(
+            database_url=db_url,
+            db_path=root / "unused.db",
+            upload_dir=root / "uploads",
+            mailbox_dir=root / "mailbox",
+            secret_key="test-secret-key-for-unit-tests",
+        )
+        guard = _TestEnvGuard(tmp, base_pg_url=base_url, schema_name=schema)
+    else:
+        cfg = PortalConfig(
+            database_url="",
+            db_path=root / "test.db",
+            upload_dir=root / "uploads",
+            mailbox_dir=root / "mailbox",
+            secret_key="test-secret-key-for-unit-tests",
+        )
+        guard = _TestEnvGuard(tmp)
+
     app = create_app(cfg)
-    conn = get_connection(cfg.db_path)
+    conn = get_connection(cfg)
     try:
         with transaction(conn):
             seed_all(conn, cfg, include_fixtures=True)
     finally:
         conn.close()
-    return cfg, app, tmp
+    return cfg, app, guard

@@ -5,13 +5,12 @@ from __future__ import annotations
 import csv
 import io
 import json
-import sqlite3
+from council_portal.config import PortalConfig
+from council_portal.db import DbConnection, transaction, utc_now_iso
 import uuid
 from pathlib import Path
 from typing import Any
 
-from council_portal.config import PortalConfig
-from council_portal.db import transaction, utc_now_iso
 from council_portal.domain import validate_date_iso, validate_safe_external_url
 from council_portal.security import validate_upload_file
 from council_portal.services.auth_service import UserContext, record_activity, record_audit, update_activity_state
@@ -60,7 +59,7 @@ def _extract_mapped_row(raw: dict[str, Any], mapping: dict[str, str], default_ye
 
 
 def preview_curriculum_rows(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     rows: list[dict[str, Any]],
     mapping: dict[str, str],
     default_year: str = "2026-27",
@@ -135,7 +134,7 @@ def preview_curriculum_rows(
 
 
 def apply_curriculum_rows(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     *,
     rows: list[dict[str, Any]],
     actor_person_id: str | None,
@@ -251,7 +250,7 @@ def apply_curriculum_rows(
 
 
 def create_curriculum_assignment(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -373,7 +372,7 @@ def create_curriculum_assignment(
 
 
 def reassign_curriculum_assignment(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -436,7 +435,7 @@ def reassign_curriculum_assignment(
 
 
 def update_chapter_coverage_note(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     ctx: UserContext,
     chapter_id: str,
     note: str,
@@ -451,7 +450,7 @@ def update_chapter_coverage_note(
 
 
 def draft_resource_item(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -576,7 +575,7 @@ def draft_resource_item(
 
 
 def submit_chapter_items(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -703,7 +702,7 @@ def submit_chapter_items(
 
 
 def claim_submission_review(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     ctx: UserContext,
     submission_id: str,
 ) -> None:
@@ -750,7 +749,7 @@ def claim_submission_review(
 
 
 def review_resource_item(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -876,7 +875,7 @@ def review_resource_item(
 
 
 def accept_chapter_task(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     chapter_task_id: str,
@@ -962,7 +961,7 @@ def accept_chapter_task(
 
 
 def withdraw_item_approval(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -1028,7 +1027,7 @@ def withdraw_item_approval(
         )
 
 
-def can_access_resource_version(conn: sqlite3.Connection, ctx: UserContext, version_id: str) -> dict[str, Any] | None:
+def can_access_resource_version(conn: DbConnection, ctx: UserContext, version_id: str) -> dict[str, Any] | None:
     """Return version row if authorised, else raise PermissionError (403) or return None if missing."""
     row = conn.execute(
         """
@@ -1050,7 +1049,7 @@ def can_access_resource_version(conn: sqlite3.Connection, ctx: UserContext, vers
     raise PermissionError("Private resource: access is restricted to the submitting curator, Resource Secretaries, and Leadership until approved.")
 
 
-def get_curator_progress_summary(conn: sqlite3.Connection, curator_person_id: str, academic_year: str) -> list[dict[str, Any]]:
+def get_curator_progress_summary(conn: DbConnection, curator_person_id: str, academic_year: str) -> list[dict[str, Any]]:
     assignments = conn.execute(
         """
         SELECT a.*, b.book_or_part

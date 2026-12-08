@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-import sqlite3
+from council_portal.config import ROLE_DEFINITIONS, SENIOR_ROLES, PortalConfig
+from council_portal.db import DbConnection, transaction, utc_now_iso
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from council_portal.config import ROLE_DEFINITIONS, SENIOR_ROLES, PortalConfig
-from council_portal.db import transaction, utc_now_iso
 from council_portal.security import check_rate_limit, generate_token, hash_password, reset_rate_limit, verify_password
 
 
@@ -78,7 +77,7 @@ class UserContext:
 
 
 def record_audit(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     *,
     actor_person_id: str | None,
     action: str,
@@ -109,7 +108,7 @@ def record_audit(
 
 
 def record_activity(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     *,
     person_id: str,
     action_label: str,
@@ -131,7 +130,7 @@ def record_activity(
 
 
 def update_activity_state(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     *,
     entity_type: str,
     entity_id: str,
@@ -158,7 +157,7 @@ def update_activity_state(
         )
 
 
-def load_person_with_roles(conn: sqlite3.Connection, person_id: str, academic_year: str) -> dict[str, Any] | None:
+def load_person_with_roles(conn: DbConnection, person_id: str, academic_year: str) -> dict[str, Any] | None:
     row = conn.execute("SELECT * FROM persons WHERE person_id = ?", (person_id,)).fetchone()
     if not row:
         return None
@@ -177,7 +176,7 @@ def load_person_with_roles(conn: sqlite3.Connection, person_id: str, academic_ye
 
 
 def authenticate_user(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     council_id: str,
     password: str,
@@ -248,7 +247,7 @@ def authenticate_user(
 
 
 def resolve_user_context(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     session_id: str | None,
     active_role_override: str | None = None,
@@ -298,13 +297,13 @@ def resolve_user_context(
     return ctx
 
 
-def logout_session(conn: sqlite3.Connection, session_id: str) -> None:
+def logout_session(conn: DbConnection, session_id: str) -> None:
     if session_id:
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
 
 
 def search_accounts(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     academic_year: str,
     *,
     query: str = "",
@@ -359,7 +358,7 @@ def search_accounts(
 
 
 def reset_member_password(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     *,
     actor_person_id: str | None,
@@ -423,7 +422,7 @@ def reset_member_password(
 
 
 def set_account_active(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     *,
     actor_person_id: str,
@@ -461,7 +460,7 @@ def set_account_active(
 
 
 def upsert_roster_member(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     *,
     actor_person_id: str | None,
     sr_number: str,
@@ -540,7 +539,7 @@ def upsert_roster_member(
     return person_id
 
 
-def get_my_activity(conn: sqlite3.Connection, person_id: str, limit: int = 80) -> list[dict[str, Any]]:
+def get_my_activity(conn: DbConnection, person_id: str, limit: int = 80) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
         SELECT * FROM activity_entries
@@ -553,7 +552,7 @@ def get_my_activity(conn: sqlite3.Connection, person_id: str, limit: int = 80) -
     return [dict(r) for r in rows]
 
 
-def get_audit_logs(conn: sqlite3.Connection, limit: int = 100) -> list[dict[str, Any]]:
+def get_audit_logs(conn: DbConnection, limit: int = 100) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
         SELECT a.*, ap.full_name AS actor_name, op.full_name AS owner_name

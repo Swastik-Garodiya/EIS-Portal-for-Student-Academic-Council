@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import date, timedelta
 from typing import Any
 
+from council_portal.db import DbConnection
 from council_portal.domain import week_monday
 
 
 def get_consolidated_calendar_events(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     *,
     start_date: date,
     end_date: date,
@@ -98,7 +98,7 @@ def get_calendar_range(view_mode: str, anchor_date: date) -> tuple[date, date]:
     return mon, mon + timedelta(days=5)
 
 
-def get_monthly_review_summary(conn: sqlite3.Connection, academic_year: str) -> dict[str, Any]:
+def get_monthly_review_summary(conn: DbConnection, academic_year: str) -> dict[str, Any]:
     """Compute leadership totals separately (requests vs series vs completed meetings, curriculum, analyst)."""
     mentoring_requests_cnt = conn.execute(
         "SELECT COUNT(*) AS c FROM mentoring_requests WHERE academic_year = ? AND concern_kind = 'mentoring'",
@@ -201,7 +201,7 @@ def get_monthly_review_summary(conn: sqlite3.Connection, academic_year: str) -> 
     }
 
 
-def get_drilldown_records(conn: sqlite3.Connection, category: str, academic_year: str) -> tuple[str, list[dict[str, Any]]]:
+def get_drilldown_records(conn: DbConnection, category: str, academic_year: str) -> tuple[str, list[dict[str, Any]]]:
     """Return supporting records for each monthly leadership total."""
     if category == "mentoring_requests":
         rows = conn.execute(

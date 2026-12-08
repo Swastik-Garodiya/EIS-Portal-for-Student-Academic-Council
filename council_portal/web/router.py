@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import mimetypes
 import re
-import sqlite3
 from dataclasses import dataclass, field
 from email.parser import BytesParser
 from email.policy import default as email_policy
@@ -15,7 +14,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, quote, urlencode
 
 from council_portal.config import STATIC_DIR, PortalConfig
-from council_portal.db import get_connection
+from council_portal.db import DbConnection, get_connection
 from council_portal.services.auth_service import UserContext, resolve_user_context
 
 
@@ -58,7 +57,7 @@ class Request:
     cookies: dict[str, str]
     body: bytes
     client_ip: str
-    conn: sqlite3.Connection
+    conn: DbConnection
     config: PortalConfig
     ctx: UserContext | None = None
     path_params: dict[str, str] = field(default_factory=dict)
@@ -193,7 +192,7 @@ class Router:
             cookie_jar.load(headers["cookie"])
         parsed_cookies = {k: m.value for k, m in cookie_jar.items()}
 
-        conn = get_connection(self.config.db_path)
+        conn = get_connection(self.config)
         try:
             session_id = parsed_cookies.get("eurotools_session")
             role_override = parsed_cookies.get("eurotools_role")

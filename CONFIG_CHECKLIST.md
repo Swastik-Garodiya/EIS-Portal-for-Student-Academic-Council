@@ -3,7 +3,7 @@
 The council workflows are implemented end-to-end in `d:\AntiGravity_EIS_SAC` using configurable defaults and clearly labelled test fixtures. Confirm and supply the following school-owned values before production cutover:
 
 ## 1. Existing Eurotools Repository & Hosting Integration (Blocking Real Deployment)
-- [ ] **Existing repository location / connection**: `d:\AntiGravity_EIS_SAC` was empty on start, so Grade 10 & 12 board routes (`/`, `/boards/grade-10`, `/boards/grade-12`) are currently served from fixture data (`council_portal/seeds.py:FIXTURE_BOARD_RESOURCES`). Confirm the real Eurotools repository URL/path, hosting environment, database engine, file storage bucket/volume, and whether `/council` mounts into the existing app or runs behind a reverse proxy under the existing domain.
+- [ ] **Existing repository location / connection**: `d:\AntiGravity_EIS_SAC` was empty on start, so Grade 10 & 12 board routes (`/`, `/boards/grade-10`, `/boards/grade-12`) are currently served from fixture data (`council_portal/seeds.py:FIXTURE_BOARD_RESOURCES`). Confirm the real Eurotools repository URL/path, hosting environment, PostgreSQL connection URI (`EUROTOOLS_DATABASE_URL` / `DATABASE_URL`), file storage bucket/volume, and whether `/council` mounts into the existing app or runs behind a reverse proxy under the existing domain.
 - [ ] **Council URL & Release Owner**: Confirm production URL (e.g. `https://<eurotools-domain>/council`) and named release operator.
 - [ ] **Data retention & academic-year rollover owner**: Confirm retention period for activity logs, uploaded resources, and who triggers yearly `academic_year` rollover (`EUROTOOLS_ACADEMIC_YEAR`).
 

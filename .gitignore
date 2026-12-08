@@ -1,6 +1,7 @@
 # Local runtime data, SQLite databases, private uploads, and test mailbox outputs
 data/
 backups/
+.env
 
 # Python artifacts
 __pycache__/

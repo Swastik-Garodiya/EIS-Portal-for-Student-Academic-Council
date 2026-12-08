@@ -11,6 +11,21 @@ python app.py serve --seed --host 127.0.0.1 --port 8000
 Open `http://127.0.0.1:8000` (existing board fixture + Council entry) or `http://127.0.0.1:8000/council`.
 Test fixture password for seeded accounts: `Council@2026`.
 
+### Using PostgreSQL
+1. Create a virtual environment and install the PostgreSQL driver:
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\pip install -r requirements.txt
+   ```
+2. Set `EUROTOOLS_DATABASE_URL` (or `DATABASE_URL`), e.g.:
+   ```powershell
+   $env:EUROTOOLS_DATABASE_URL = "postgresql://postgres:<password>@localhost:5432/eurotools"
+   .venv\Scripts\python app.py init-db
+   .venv\Scripts\python app.py seed
+   .venv\Scripts\python app.py serve --host 127.0.0.1 --port 8000
+   ```
+When `EUROTOOLS_DATABASE_URL` / `DATABASE_URL` is unset, the portal falls back to local SQLite (`data/eurotools.db`).
+
 ## Running Automated Tests
 ```powershell
 python -m unittest discover -s tests -v

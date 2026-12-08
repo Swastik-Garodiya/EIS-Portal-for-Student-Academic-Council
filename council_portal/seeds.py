@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from typing import Any
 
 from council_portal.config import PortalConfig
-from council_portal.db import utc_now_iso
+from council_portal.db import DbConnection, utc_now_iso
 from council_portal.security import hash_password
 
 # Verbatim Appendix: Analyst_Cases_Portal.json
@@ -463,7 +462,7 @@ FIXTURE_CURRICULUM_ROWS = [
 ]
 
 
-def seed_induction_cases(conn: sqlite3.Connection, config: PortalConfig) -> int:
+def seed_induction_cases(conn: DbConnection, config: PortalConfig) -> int:
     """Idempotently seed all 12 induction cases by stable ID."""
     now = utc_now_iso()
     count = 0
@@ -527,7 +526,7 @@ def seed_induction_cases(conn: sqlite3.Connection, config: PortalConfig) -> int:
     return count
 
 
-def seed_roster_fixtures(conn: sqlite3.Connection, academic_year: str, default_password: str = "Council@2026") -> int:
+def seed_roster_fixtures(conn: DbConnection, academic_year: str, default_password: str = "Council@2026") -> int:
     """Idempotently seed fictional multi-role test roster, preserving person_id and existing credentials."""
     now = utc_now_iso()
     inserted = 0
@@ -612,7 +611,7 @@ def seed_roster_fixtures(conn: sqlite3.Connection, academic_year: str, default_p
     return inserted
 
 
-def seed_curriculum_fixtures(conn: sqlite3.Connection) -> None:
+def seed_curriculum_fixtures(conn: DbConnection) -> None:
     """Idempotently seed fixture curriculum rows for development exploration."""
     from council_portal.services.curriculum_service import apply_curriculum_rows
 
@@ -635,7 +634,7 @@ def seed_curriculum_fixtures(conn: sqlite3.Connection) -> None:
     )
 
 
-def seed_all(conn: sqlite3.Connection, config: PortalConfig, include_fixtures: bool = True) -> dict[str, int]:
+def seed_all(conn: DbConnection, config: PortalConfig, include_fixtures: bool = True) -> dict[str, int]:
     cases_added = seed_induction_cases(conn, config)
     roster_added = 0
     if include_fixtures:

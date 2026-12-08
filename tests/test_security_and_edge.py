@@ -76,7 +76,7 @@ class TestSecurityAndEdgeCases(unittest.TestCase):
                 "preferred_time": "Assembly",
             },
         )
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         audit = conn.execute("SELECT * FROM audit_logs WHERE action = 'mentoring_request_created' ORDER BY audit_id DESC LIMIT 1").fetchone()
         conn.close()
         self.assertEqual(audit["actor_person_id"], "PER-GS-01")
@@ -85,14 +85,14 @@ class TestSecurityAndEdgeCases(unittest.TestCase):
     def test_upload_rejects_executable_and_html(self) -> None:
         rsec = WSGIClient(self.app)
         csrf_r = rsec.login("res.sec1")
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         ch = conn.execute("SELECT chapter_id, book_id FROM curriculum_chapters LIMIT 1").fetchone()
         conn.close()
         rsec.post(
             "/council/curriculum/assign",
             data={"csrf_token": csrf_r, "curator_person_id": "PER-CUR-01", "book_id": ch["book_id"], "scope_type": "chapter", "chapter_id": ch["chapter_id"], "brief": "Test"},
         )
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         tid = conn.execute("SELECT chapter_task_id FROM chapter_tasks LIMIT 1").fetchone()["chapter_task_id"]
         conn.close()
 
@@ -187,7 +187,7 @@ class TestSecurityAndEdgeCases(unittest.TestCase):
         )
 
         # Mail failure & ambiguous send reconciliation
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         try:
             with transaction(conn):
                 m_fail = enqueue_mail_events(
@@ -273,7 +273,7 @@ class TestSecurityAndEdgeCases(unittest.TestCase):
         )
         ser_id = hdr_ser["location"].split("/")[-1].split("?")[0]
 
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         m1 = conn.execute("SELECT meeting_id FROM mentoring_meetings WHERE series_id = ? LIMIT 1", (ser_id,)).fetchone()["meeting_id"]
         conn.close()
 
@@ -288,7 +288,7 @@ class TestSecurityAndEdgeCases(unittest.TestCase):
                 "new_mentor_id": "PER-MEN-02",
             },
         )
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         ser_row = conn.execute("SELECT proposer_person_id, assigned_mentor_id FROM mentoring_series WHERE series_id = ?", (ser_id,)).fetchone()
         self.assertEqual(ser_row["proposer_person_id"], "PER-MEN-01")
         re_mails = conn.execute("SELECT recipient_person_id FROM mail_events WHERE event_type = 'meeting_reassigned'").fetchall()
@@ -322,7 +322,7 @@ class TestSecurityAndEdgeCases(unittest.TestCase):
         self.assertEqual(c_denied, 403)
 
         # 2. Idempotent re-seed & curriculum import title correction preserving chapter_id
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         try:
             ch_before = conn.execute("SELECT chapter_id FROM curriculum_chapters WHERE chapter_title = 'Fractions'").fetchone()
             assert ch_before is not None

@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-import sqlite3
+from council_portal.config import DEFAULT_SLOT_TIMES, PortalConfig
+from council_portal.db import DbConnection, transaction, utc_now_iso
 import uuid
 from datetime import date
 from typing import Any
 
-from council_portal.config import DEFAULT_SLOT_TIMES, PortalConfig
-from council_portal.db import transaction, utc_now_iso
 from council_portal.domain import (
     normalize_attendee_names,
     now_ist,
@@ -25,7 +24,7 @@ class ConflictError(Exception):
     """Raised on atomic claim conflicts or timetable/venue scheduling collisions."""
 
 
-def _concerned_rep_ids_for_series(conn: sqlite3.Connection, series_id: str, academic_year: str) -> list[str]:
+def _concerned_rep_ids_for_series(conn: DbConnection, series_id: str, academic_year: str) -> list[str]:
     rows = conn.execute(
         """
         SELECT r.originating_person_id, r.proposer_person_id, r.grade, r.sections_json
@@ -90,7 +89,7 @@ def can_view_attendees_for_request(ctx: UserContext, req: dict[str, Any]) -> boo
     return False
 
 
-def can_view_series(conn: sqlite3.Connection, ctx: UserContext, series: dict[str, Any]) -> bool:
+def can_view_series(conn: DbConnection, ctx: UserContext, series: dict[str, Any]) -> bool:
     if ctx.is_leadership or ctx.has_effective_role("student_support_sec"):
         return True
     if series["assigned_mentor_id"] == ctx.effective_person_id or series["proposer_person_id"] == ctx.effective_person_id:
@@ -114,7 +113,7 @@ def can_view_series(conn: sqlite3.Connection, ctx: UserContext, series: dict[str
 
 
 def create_portal_request(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -217,7 +216,7 @@ def create_portal_request(
 
 
 def create_paper_request(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -310,7 +309,7 @@ def create_paper_request(
 
 
 def create_grade_concern(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -412,7 +411,7 @@ def create_grade_concern(
 
 
 def create_mentor_proposal(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -501,7 +500,7 @@ def create_mentor_proposal(
 
 
 def resolve_or_refer_general_concern(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -600,7 +599,7 @@ def resolve_or_refer_general_concern(
 
 
 def claim_mentoring_request(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     request_id: str,
@@ -651,7 +650,7 @@ def claim_mentoring_request(
 
 
 def _check_meeting_conflicts(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     *,
     assigned_mentor_id: str,
     meetings: list[dict[str, Any]],
@@ -728,7 +727,7 @@ def _check_meeting_conflicts(
 
 
 def create_mentoring_series(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -913,7 +912,7 @@ def create_mentoring_series(
     return series_id
 
 
-def link_request_to_series(conn: sqlite3.Connection, ctx: UserContext, series_id: str, request_id: str) -> None:
+def link_request_to_series(conn: DbConnection, ctx: UserContext, series_id: str, request_id: str) -> None:
     if not (ctx.has_effective_role("student_support_sec") or ctx.is_leadership):
         raise PermissionError("Only Student Support secretaries or Leadership can link requests.")
     series = conn.execute("SELECT * FROM mentoring_series WHERE series_id = ?", (series_id,)).fetchone()
@@ -963,7 +962,7 @@ def link_request_to_series(conn: sqlite3.Connection, ctx: UserContext, series_id
         )
 
 
-def unlink_request_from_series(conn: sqlite3.Connection, ctx: UserContext, series_id: str, request_id: str) -> None:
+def unlink_request_from_series(conn: DbConnection, ctx: UserContext, series_id: str, request_id: str) -> None:
     if not (ctx.has_effective_role("student_support_sec") or ctx.is_leadership):
         raise PermissionError("Only Student Support secretaries or Leadership can separate linked requests.")
     count_row = conn.execute(
@@ -1022,7 +1021,7 @@ def unlink_request_from_series(conn: sqlite3.Connection, ctx: UserContext, serie
 
 
 def add_sessions_to_series(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -1110,7 +1109,7 @@ def add_sessions_to_series(
 
 
 def report_meeting_clash(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -1172,7 +1171,7 @@ def report_meeting_clash(
 
 
 def edit_meeting(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -1326,7 +1325,7 @@ def edit_meeting(
         )
 
 
-def _refresh_series_completion_state(conn: sqlite3.Connection, series_id: str, now: str) -> None:
+def _refresh_series_completion_state(conn: DbConnection, series_id: str, now: str) -> None:
     counts = conn.execute(
         """
         SELECT
@@ -1360,7 +1359,7 @@ def _refresh_series_completion_state(conn: sqlite3.Connection, series_id: str, n
 
 
 def mark_meeting_done(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     meeting_id: str,
@@ -1432,9 +1431,10 @@ def mark_meeting_done(
             task_id = f"FBK-{uuid.uuid4().hex[:8].upper()}"
             cur = conn.execute(
                 """
-                INSERT OR IGNORE INTO mentoring_feedback_tasks (
+                INSERT INTO mentoring_feedback_tasks (
                     task_id, meeting_id, series_id, grade, section, rep_person_id, status, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+                ON CONFLICT DO NOTHING
                 """,
                 (task_id, meeting_id, mtg["series_id"], mtg["grade"], sec, rep_pid, now),
             )
@@ -1500,7 +1500,7 @@ def mark_meeting_done(
 
 
 def submit_section_feedback(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     config: PortalConfig,
     ctx: UserContext,
     *,
@@ -1608,7 +1608,7 @@ def submit_section_feedback(
 
 
 def list_mentor_weekly_meetings(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     *,
     mentor_person_id: str | None,
     week_start: date,

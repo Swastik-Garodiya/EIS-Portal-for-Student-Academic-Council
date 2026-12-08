@@ -2,9 +2,10 @@
 
 ## 1. Environment Variables (Production & Staging)
 Keep all secrets outside the repository:
+- `EUROTOOLS_DATABASE_URL` (or `DATABASE_URL`): PostgreSQL connection URI (e.g. `postgresql://eurotools:<password>@localhost:5432/eurotools`). When unset, falls back to local SQLite (`EUROTOOLS_DB_PATH`).
 - `EUROTOOLS_SECRET_KEY`: Random 32+ byte secret for signed private file URLs.
 - `EUROTOOLS_BASE_URL`: Public URL of the portal (for Gmail deep links, e.g. `https://eurotools.school.edu`).
-- `EUROTOOLS_DB_PATH`: Path to SQLite database file (default `data/eurotools.db`).
+- `EUROTOOLS_DB_PATH`: Path to SQLite database file when PostgreSQL is not configured (default `data/eurotools.db`).
 - `EUROTOOLS_UPLOAD_DIR`: Private upload storage directory outside web root (default `data/private_uploads`).
 - `EUROTOOLS_MAIL_TRANSPORT`: `fixture_mailbox` (dev/staging) or `smtp` (production).
 - `EUROTOOLS_MAIL_SENDER`, `EUROTOOLS_SMTP_HOST`, `EUROTOOLS_SMTP_PORT`, `EUROTOOLS_SMTP_USER`, `EUROTOOLS_SMTP_PASSWORD`.

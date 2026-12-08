@@ -146,7 +146,7 @@ class TestCouncilWorkflows(unittest.TestCase):
         self.assertIn("err=", hdr_conf["location"])
         self.assertIn("conflict", hdr_conf["location"].lower())
 
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         try:
             series_count = conn.execute("SELECT COUNT(*) AS c FROM mentoring_series").fetchone()["c"]
             self.assertEqual(series_count, 1, "Conflict on last date must produce zero partial series booking")
@@ -193,7 +193,7 @@ class TestCouncilWorkflows(unittest.TestCase):
         self.assertEqual(c_add, 303)
 
         # Verify 5 distinct dated meetings across weeks, 1 original series, 1 completed meeting, matching mail, no duplicate request/task
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         try:
             with transaction(conn):
                 process_pending_mail(conn, self.cfg)
@@ -251,7 +251,7 @@ class TestCouncilWorkflows(unittest.TestCase):
         csrf_r2 = rsec2.login("res.sec2")
 
         # Preview & re-import curriculum with corrected chapter title; verify stable chapter_id preserved
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         ch_before = conn.execute("SELECT chapter_id, book_id FROM curriculum_chapters WHERE chapter_title = 'Fractions'").fetchone()
         conn.close()
         assert ch_before is not None
@@ -271,7 +271,7 @@ class TestCouncilWorkflows(unittest.TestCase):
         )
         self.assertEqual(c_asg, 303)
 
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         task_id = conn.execute("SELECT chapter_task_id FROM chapter_tasks WHERE chapter_id = ?", (ch_before["chapter_id"],)).fetchone()["chapter_task_id"]
         conn.close()
 
@@ -290,7 +290,7 @@ class TestCouncilWorkflows(unittest.TestCase):
         )
 
         # Submit both
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         items = conn.execute("SELECT * FROM resource_items WHERE chapter_task_id = ? ORDER BY created_at ASC", (task_id,)).fetchall()
         ver_id = conn.execute("SELECT version_id FROM resource_item_versions WHERE item_id = ?", (items[0]["item_id"],)).fetchone()["version_id"]
         conn.close()
@@ -309,7 +309,7 @@ class TestCouncilWorkflows(unittest.TestCase):
         self.assertEqual(c_own, 200)
 
         # Two Resource Secretaries claim simultaneously
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         sub_id = conn.execute("SELECT submission_id FROM resource_submissions WHERE chapter_task_id = ?", (task_id,)).fetchone()["submission_id"]
         conn.close()
         rsec1.post(f"/council/curriculum/submissions/{sub_id}/claim", data={"csrf_token": csrf_r1})
@@ -358,7 +358,7 @@ class TestCouncilWorkflows(unittest.TestCase):
 
     def test_analyst_induction_privacy_autosave_wordlimit_retry_and_cutoff(self) -> None:
         # Verify all 12 cases seeded verbatim
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         cnt = conn.execute("SELECT COUNT(*) AS c FROM induction_cases").fetchone()["c"]
         self.assertEqual(cnt, 12)
         conn.close()
@@ -414,7 +414,7 @@ class TestCouncilWorkflows(unittest.TestCase):
         self.assertIn(words_101, after_fail_html)
 
         # Test India-time cutoff enforcement at exact start of 26 Dec 2026 IST
-        conn = get_connection(self.cfg.db_path)
+        conn = get_connection(self.cfg)
         try:
             sess_id = a1.cookies["eurotools_session"]
             ctx_a1 = resolve_user_context(conn, self.cfg, sess_id)

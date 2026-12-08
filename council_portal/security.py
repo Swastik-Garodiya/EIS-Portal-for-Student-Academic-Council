@@ -6,12 +6,12 @@ import base64
 import hashlib
 import hmac
 import secrets
-import sqlite3
 import time
 from pathlib import Path
 from urllib.parse import urlencode
 
 from council_portal.config import ALLOWED_UPLOAD_EXTENSIONS, BLOCKED_UPLOAD_EXTENSIONS, MAX_UPLOAD_BYTES, PortalConfig
+from council_portal.db import DbConnection
 
 
 def hash_password(password: str) -> str:
@@ -43,7 +43,7 @@ def generate_token(nbytes: int = 24) -> str:
 
 
 def check_rate_limit(
-    conn: sqlite3.Connection,
+    conn: DbConnection,
     bucket_key: str,
     max_attempts: int,
     window_seconds: int,
@@ -77,7 +77,7 @@ def check_rate_limit(
     return True, 0
 
 
-def reset_rate_limit(conn: sqlite3.Connection, bucket_key: str) -> None:
+def reset_rate_limit(conn: DbConnection, bucket_key: str) -> None:
     conn.execute("DELETE FROM rate_limits WHERE bucket_key = ?", (bucket_key,))
 
 

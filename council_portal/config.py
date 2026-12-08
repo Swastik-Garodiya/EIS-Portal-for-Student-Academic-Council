@@ -18,6 +18,23 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 MIGRATIONS_DIR = BASE_DIR / "migrations"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
+
+def _load_dotenv(env_path: Path) -> None:
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        key = k.strip()
+        val = v.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = val
+
+
+_load_dotenv(BASE_DIR / ".env")
+
 CURRENT_ACADEMIC_YEAR = os.environ.get("EUROTOOLS_ACADEMIC_YEAR", "2026-27")
 
 TIMETABLE_SLOTS = [
@@ -101,6 +118,7 @@ MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 
 @dataclass
 class PortalConfig:
+    database_url: str = field(default_factory=lambda: os.environ.get("EUROTOOLS_DATABASE_URL") or os.environ.get("DATABASE_URL", ""))
     db_path: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_DB_PATH", str(BASE_DIR / "data" / "eurotools.db"))))
     upload_dir: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_UPLOAD_DIR", str(BASE_DIR / "data" / "private_uploads"))))
     mailbox_dir: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_MAILBOX_DIR", str(BASE_DIR / "data" / "test_mailbox"))))
@@ -122,3 +140,8 @@ class PortalConfig:
     login_rate_limit_attempts: int = 10
     login_rate_limit_window_seconds: int = 300
     cookie_secure: bool = field(default_factory=lambda: os.environ.get("EUROTOOLS_COOKIE_SECURE", "0") == "1")
+
+    @property
+    def is_postgres(self) -> bool:
+        url = (self.database_url or "").strip().lower()
+        return url.startswith("postgres://") or url.startswith("postgresql://")
