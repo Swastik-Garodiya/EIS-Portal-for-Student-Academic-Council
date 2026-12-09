@@ -35,6 +35,20 @@ def _load_dotenv(env_path: Path) -> None:
 
 _load_dotenv(BASE_DIR / ".env")
 
+
+def _database_url_from_env() -> str:
+    """Choose Neon/platform URLs before legacy local settings; never mask broken Neon config."""
+    pooled = os.environ.get("DATABASE_URL", "").strip()
+    unpooled = os.environ.get("DATABASE_URL_UNPOOLED", "").strip()
+    neon_linked = bool(os.environ.get("NEON_BRANCH") or os.environ.get("NEON_BRANCH_ID"))
+    neon_url = pooled or unpooled
+    if neon_linked and not (neon_url.startswith("postgres://") or neon_url.startswith("postgresql://")):
+        raise RuntimeError(
+            "This app is linked to a Neon branch, but DATABASE_URL and DATABASE_URL_UNPOOLED are missing. "
+            "Configure one of them instead of letting the app fall back to local SQLite."
+        )
+    return neon_url or os.environ.get("EUROTOOLS_DATABASE_URL", "").strip()
+
 CURRENT_ACADEMIC_YEAR = os.environ.get("EUROTOOLS_ACADEMIC_YEAR", "2026-27")
 
 TIMETABLE_SLOTS = [
@@ -119,8 +133,9 @@ MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 @dataclass
 class PortalConfig:
     # Prefer the standard platform-provided URL (Neon exposes DATABASE_URL).
+    # Use the unpooled Neon URL only if the pooled URL was not supplied.
     # Keep the legacy project-specific variable as a local development fallback.
-    database_url: str = field(default_factory=lambda: os.environ.get("DATABASE_URL") or os.environ.get("EUROTOOLS_DATABASE_URL", ""))
+    database_url: str = field(default_factory=_database_url_from_env)
     db_path: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_DB_PATH", str(BASE_DIR / "data" / "eurotools.db"))))
     upload_dir: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_UPLOAD_DIR", str(BASE_DIR / "data" / "private_uploads"))))
     mailbox_dir: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_MAILBOX_DIR", str(BASE_DIR / "data" / "test_mailbox"))))

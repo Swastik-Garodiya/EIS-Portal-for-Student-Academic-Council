@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import threading
 import time
@@ -124,6 +125,24 @@ class _QuietHandler(WSGIRequestHandler):
 
 
 def cmd_serve(config: PortalConfig, host: str, port: int, seed_on_start: bool) -> None:
+    local_hosts = {"127.0.0.1", "localhost", "::1"}
+    production_runtime = (
+        host not in local_hosts
+        or bool(os.environ.get("PORT"))
+        or os.environ.get("EUROTOOLS_ENV", "").lower() in {"prod", "production"}
+        or os.environ.get("NODE_ENV", "").lower() == "production"
+    )
+    allow_ephemeral_db = os.environ.get("EUROTOOLS_ALLOW_SQLITE", "") == "1"
+    platform_database_url = os.environ.get("DATABASE_URL") or os.environ.get("DATABASE_URL_UNPOOLED")
+    if production_runtime and not allow_ephemeral_db:
+        if not platform_database_url:
+            raise SystemExit(
+                "Refusing to serve production traffic without DATABASE_URL or DATABASE_URL_UNPOOLED. "
+                "The legacy EUROTOOLS_DATABASE_URL and local SQLite fallback are development-only."
+            )
+        if not config.is_postgres:
+            raise SystemExit("Refusing to serve production traffic without a valid PostgreSQL connection URL.")
+
     apply_migrations(config)
     if seed_on_start:
         cmd_seed(config, fixtures=True)
@@ -133,7 +152,8 @@ def cmd_serve(config: PortalConfig, host: str, port: int, seed_on_start: bool) -
     worker_thread.start()
 
     server = make_server(host, port, app.handle_wsgi, server_class=ThreadingWSGIServer, handler_class=_QuietHandler)
-    print(f"Eurotools Council Portal serving at http://{host}:{port} (Ctrl+C to stop)")
+    backend = "PostgreSQL" if config.is_postgres else "SQLite (local development)"
+    print(f"Eurotools Council Portal serving at http://{host}:{port} (database: {backend}; Ctrl+C to stop)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -162,8 +182,9 @@ def main() -> None:
     rs_p.add_argument("--password", required=True)
 
     srv_p = sub.add_parser("serve", help="Run development server with background mail worker")
-    srv_p.add_argument("--host", default="127.0.0.1")
-    srv_p.add_argument("--port", type=int, default=8000)
+    default_host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
+    srv_p.add_argument("--host", default=os.environ.get("HOST", default_host))
+    srv_p.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     srv_p.add_argument("--seed", action="store_true", help="Run idempotent seed before starting")
 
     args = parser.parse_args()

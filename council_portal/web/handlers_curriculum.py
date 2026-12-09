@@ -264,7 +264,7 @@ def register_curriculum_routes(router: Router) -> None:
             for r in runs
         ) or "<tr><td colspan='4' class='muted'>No manual imports logged yet.</td></tr>"
 
-        sample_csv = "row_id,year,grade,subject,book,chapter_order,chapter_title,concept,views\nCUR-7M-4-1,2026-27,7,Mathematics,Mathematics Part 1,4,Lines and Angles,Complementary and supplementary angles,4"
+        sample_csv = "grade,subject,chapter_title,subtopic,views\n7,Mathematics,Lines and Angles,Complementary and supplementary angles,4"
         body = f"""
         <div class="card">
           <div class="card-row">
@@ -282,14 +282,11 @@ def register_curriculum_routes(router: Router) -> None:
               <input id="imp-src" name="source_name" type="text" value="school_curriculum_sheet.csv" required>
             </div>
             <div class="grid-4">
-              <div class="form-group"><label for="m-year">Year column</label><input id="m-year" name="col_year" type="text" value="year"></div>
               <div class="form-group"><label for="m-grade">Grade column</label><input id="m-grade" name="col_grade" type="text" value="grade"></div>
               <div class="form-group"><label for="m-subj">Subject column</label><input id="m-subj" name="col_subject" type="text" value="subject"></div>
-              <div class="form-group"><label for="m-book">Book/Part column</label><input id="m-book" name="col_book" type="text" value="book"></div>
-              <div class="form-group"><label for="m-ord">Chapter order column</label><input id="m-ord" name="col_chapter_order" type="text" value="chapter_order"></div>
               <div class="form-group"><label for="m-title">Chapter title column</label><input id="m-title" name="col_chapter_title" type="text" value="chapter_title"></div>
-              <div class="form-group"><label for="m-con">Concept column</label><input id="m-con" name="col_concept" type="text" value="concept"></div>
-              <div class="form-group"><label for="m-id">Row ID column</label><input id="m-id" name="col_row_id" type="text" value="row_id"></div>
+              <div class="form-group"><label for="m-subtopic">Subtopic</label><input id="m-subtopic" name="col_subtopic" type="text" value="subtopic"></div>
+              <div class="form-group"><label for="m-views">Views (optional)</label><input id="m-views" name="col_views" type="text" value="views"></div>
             </div>
             <div class="form-group">
               <label for="imp-csv">Paste CSV rows</label>
@@ -314,14 +311,10 @@ def register_curriculum_routes(router: Router) -> None:
         csv_text = req.form_one("csv_text")
         source_name = req.form_one("source_name", "import.csv")
         mapping = {
-            "year": req.form_one("col_year", "year"),
             "grade": req.form_one("col_grade", "grade"),
             "subject": req.form_one("col_subject", "subject"),
-            "book": req.form_one("col_book", "book"),
-            "chapter_order": req.form_one("col_chapter_order", "chapter_order"),
             "chapter_title": req.form_one("col_chapter_title", "chapter_title"),
-            "concept": req.form_one("col_concept", "concept"),
-            "row_id": req.form_one("col_row_id", "row_id"),
+            "subtopic": req.form_one("col_subtopic", req.form_one("col_concept", "subtopic")),
             "views": req.form_one("col_views", "views"),
         }
         _, rows = parse_curriculum_csv(csv_text)
@@ -339,10 +332,17 @@ def register_curriculum_routes(router: Router) -> None:
             return Response.redirect("/council/curriculum?msg=" + quote(f"Import applied: {json.dumps(summary)}"))
 
         preview = preview_curriculum_rows(req.conn, rows, mapping, req.config.academic_year)
+        preview_rows = "".join(
+            "<tr>" + "".join(f"<td>{esc(row[field])}</td>" for field in mapping) + "</tr>"
+            for row in preview["rows"]
+        )
         hidden_mapping = "".join(f'<input type="hidden" name="col_{esc(k)}" value="{esc(v)}">' for k, v in mapping.items())
         body = f"""
         <div class="card">
           <h1>Import Preview — {esc(source_name)}</h1>
+          <div class="table-scroll"><table><thead><tr>
+            <th>Grade</th><th>Subject</th><th>Chapter title</th><th>Subtopic</th><th>Views</th>
+          </tr></thead><tbody>{preview_rows}</tbody></table></div>
           <ul>
             <li><strong>Total rows parsed:</strong> {preview['total_rows']}</li>
             <li><strong>Additions:</strong> {len(preview['additions'])}</li>

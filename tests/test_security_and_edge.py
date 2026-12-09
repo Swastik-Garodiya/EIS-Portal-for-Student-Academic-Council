@@ -25,6 +25,34 @@ class TestSecurityAndEdgeCases(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def test_import_preview_and_apply_without_views(self) -> None:
+        client = WSGIClient(self.app)
+        form = {
+            "csrf_token": client.login("res.sec1"),
+            "csv_text": "grade,subject,chapter_title,subtopic\n8,Science,Light,Reflection",
+        }
+        path = "/council/curriculum/import"
+        status, _, preview = client.post(path, data=form)
+        self.assertEqual(status, 200)
+        self.assertNotIn("<th>Book</th>", preview)
+        self.assertNotIn("col_book", preview)
+        self.assertIn("<th>Subtopic</th>", preview)
+        self.assertIn("<td>Reflection</td>", preview)
+        status, _, _ = client.post(path, data={**form, "mode": "apply"})
+        self.assertEqual(status, 303)
+        conn = get_connection(self.cfg)
+        try:
+            row = conn.execute(
+                "SELECT b.academic_year, b.views_count, ch.chapter_order, c.concept_title "
+                "FROM curriculum_books b JOIN curriculum_chapters ch ON ch.book_id = b.book_id "
+                "JOIN curriculum_concepts c ON c.chapter_id = ch.chapter_id WHERE b.book_or_part = ?",
+                ("Science Main Book",),
+            ).fetchone()
+            self.assertEqual(dict(row), {"academic_year": self.cfg.academic_year, "views_count": None,
+                                         "chapter_order": 1, "concept_title": "Reflection"})
+        finally:
+            conn.close()
+
     def test_senior_reset_rule_and_deactivation_and_leadership_inspection(self) -> None:
         # 1. Another senior CAN reset sumit.kumar's password; same senior CANNOT reset themselves
         gs = WSGIClient(self.app)
@@ -321,18 +349,36 @@ class TestSecurityAndEdgeCases(unittest.TestCase):
         c_denied, _, _ = rep7b.get(f"/council/mentoring/requests/{req_id}")
         self.assertEqual(c_denied, 403)
 
-        # 2. Idempotent re-seed & curriculum import title correction preserving chapter_id
+        # 2. Re-importing the same titles preserves chapter IDs and their assigned order.
         conn = get_connection(self.cfg)
         try:
             ch_before = conn.execute("SELECT chapter_id FROM curriculum_chapters WHERE chapter_title = 'Fractions'").fetchone()
             assert ch_before is not None
-            csv_update = "row_id,year,grade,subject,book,chapter_order,chapter_title,concept,views\nCUR-7M-2-1,2026-27,7,Mathematics,Mathematics Part 1,2,Fractions and Rational Numbers,Comparing and ordering fractions,15"
+            csv_update = (
+                "grade,subject,chapter_title,subtopic,views\n"
+                "7,Mathematics,Geometry,Triangles,15\n"
+                "7,Mathematics,Fractions,Equivalent fractions,15\n"
+                "7,Mathematics,Geometry,Circles,15\n"
+                "7,Mathematics,Algebra,Variables,15"
+            )
             _, rows = parse_curriculum_csv(csv_update)
-            mapping = {"row_id": "row_id", "year": "year", "grade": "grade", "subject": "subject", "book": "book", "chapter_order": "chapter_order", "chapter_title": "chapter_title", "concept": "concept", "views": "views"}
-            prev = preview_curriculum_rows(conn, rows, mapping, "2026-27")
-            self.assertEqual(len(prev["updates"]), 1)
+            prev = preview_curriculum_rows(conn, rows, {}, self.cfg.academic_year)
+            self.assertEqual(len(prev["additions"]), 4)
             with transaction(conn):
-                apply_curriculum_rows(conn, rows=rows, actor_person_id="PER-ARS-01", source_name="update.csv", mapping=mapping)
+                for batch, added in [(rows, 2), (list(reversed(rows)), 0)]:
+                    result = apply_curriculum_rows(
+                        conn, rows=batch, actor_person_id="PER-ARS-01", source_name="update.csv",
+                        mapping={}, default_year=self.cfg.academic_year,
+                    )
+                    self.assertEqual(result["chapters_added"], added)
+                    self.assertEqual(result["concepts_added"], 4 if added else 0)
+                chapters = conn.execute(
+                    "SELECT chapter_title, chapter_order FROM curriculum_chapters "
+                    "WHERE book_id = (SELECT book_id FROM curriculum_books WHERE book_or_part = ?) "
+                    "ORDER BY chapter_order", ("Mathematics Main Book",),
+                ).fetchall()
+                self.assertEqual([(r["chapter_title"], r["chapter_order"]) for r in chapters],
+                                 [("Geometry", 1), ("Algebra", 2)])
                 res_reseed = seed_all(conn, self.cfg, include_fixtures=True)
             self.assertEqual(res_reseed["cases_added"], 0)
             self.assertEqual(res_reseed["roster_added"], 0)

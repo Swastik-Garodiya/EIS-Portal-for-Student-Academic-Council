@@ -24,7 +24,7 @@ Test fixture password for seeded accounts: `Council@2026`.
    .venv\Scripts\python app.py seed
    .venv\Scripts\python app.py serve --host 127.0.0.1 --port 8000
    ```
-When `DATABASE_URL` / `EUROTOOLS_DATABASE_URL` is unset, the portal falls back to local SQLite (`data/eurotools.db`). If both are set, `DATABASE_URL` takes precedence so a platform-provided Neon connection is used.
+When `DATABASE_URL` / `DATABASE_URL_UNPOOLED` / `EUROTOOLS_DATABASE_URL` is unset, local development falls back to SQLite (`data/eurotools.db`). If both Neon URLs are set, `DATABASE_URL` (pooled) takes precedence. A Neon-linked app refuses to start without either Neon URL, and public or production-mode serving refuses SQLite unless `EUROTOOLS_ALLOW_SQLITE=1` is explicitly set for a temporary deployment.
 
 ## Running Automated Tests
 ```powershell

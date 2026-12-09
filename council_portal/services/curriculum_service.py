@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
-from council_portal.config import PortalConfig
+from council_portal.config import CURRENT_ACADEMIC_YEAR, PortalConfig
 from council_portal.db import DbConnection, transaction, utc_now_iso
 import uuid
 from pathlib import Path
@@ -25,7 +25,7 @@ def parse_curriculum_csv(csv_text: str) -> tuple[list[str], list[dict[str, str]]
     return headers, rows
 
 
-def _extract_mapped_row(raw: dict[str, Any], mapping: dict[str, str], default_year: str) -> dict[str, Any]:
+def _extract_mapped_row(conn: DbConnection, raw: dict[str, Any], mapping: dict[str, str], default_year: str) -> dict[str, Any]:
     def val(field: str) -> str:
         col = mapping.get(field, field)
         return str(raw.get(col, "") if raw.get(col) is not None else "").strip()
@@ -33,16 +33,30 @@ def _extract_mapped_row(raw: dict[str, Any], mapping: dict[str, str], default_ye
     year = val("year") or default_year
     grade_str = val("grade")
     subject = val("subject")
-    book = val("book") or f"{subject} Main Book"
-    ch_order_str = val("chapter_order")
+    book = val("book")
     ch_title = val("chapter_title")
-    concept = val("concept")
+    subtopic = val("concept") if "concept" in mapping and "subtopic" not in mapping else val("subtopic")
     row_id = val("row_id")
     views_str = val("views")
 
     grade = int(grade_str) if grade_str.isdigit() else None
-    ch_order = int(ch_order_str) if ch_order_str.isdigit() else None
     views = int(views_str) if views_str.isdigit() else None
+
+    if not book:
+        # Keep existing chapter IDs when importing titles from older named books.
+        matches = conn.execute(
+            """
+            SELECT DISTINCT b.book_or_part FROM curriculum_books b
+            JOIN curriculum_chapters c ON c.book_id = b.book_id
+            WHERE b.academic_year = ? AND b.grade = ? AND LOWER(b.subject) = LOWER(?)
+              AND LOWER(c.chapter_title) = LOWER(?)
+            """,
+            (year, grade, subject, ch_title),
+        ).fetchall()
+        if len(matches) > 1:
+            raise ValueError(f"Chapter '{ch_title}' occurs in multiple books for grade {grade} {subject}. "
+                             "Use the original CSV with its book column to select the intended chapter.")
+        book = matches[0]["book_or_part"] if matches else f"{subject} Main Book"
 
     return {
         "row_id": row_id,
@@ -50,9 +64,8 @@ def _extract_mapped_row(raw: dict[str, Any], mapping: dict[str, str], default_ye
         "grade": grade,
         "subject": subject,
         "book": book,
-        "chapter_order": ch_order,
         "chapter_title": ch_title,
-        "concept": concept,
+        "subtopic": subtopic,
         "views": views,
         "raw": raw,
     }
@@ -62,7 +75,7 @@ def preview_curriculum_rows(
     conn: DbConnection,
     rows: list[dict[str, Any]],
     mapping: dict[str, str],
-    default_year: str = "2026-27",
+    default_year: str = CURRENT_ACADEMIC_YEAR,
 ) -> dict[str, Any]:
     """Preview additions, updates, duplicate rows, missing identifiers, and unmatched records before applying."""
     additions: list[dict[str, Any]] = []
@@ -71,15 +84,17 @@ def preview_curriculum_rows(
     missing_identifiers: list[dict[str, Any]] = []
     unmatched_records: list[dict[str, Any]] = []
     unchanged = 0
+    preview_rows = []
 
     seen_keys: set[tuple[Any, ...]] = set()
     for idx, raw in enumerate(rows, start=1):
-        m = _extract_mapped_row(raw, mapping, default_year)
-        if m["grade"] is None or not m["subject"] or m["chapter_order"] is None or not m["chapter_title"]:
-            missing_identifiers.append({"line": idx, "row": m, "reason": "Missing grade, subject, chapter order, or chapter title"})
+        m = _extract_mapped_row(conn, raw, mapping, default_year)
+        preview_rows.append(m)
+        if m["grade"] is None or not m["subject"] or not m["chapter_title"]:
+            missing_identifiers.append({"line": idx, "row": m, "reason": "Missing grade, subject, or chapter title"})
             continue
 
-        dedup_key = (m["year"], m["grade"], m["subject"].lower(), m["book"].lower(), m["chapter_order"], m["concept"].lower())
+        dedup_key = (m["year"], m["grade"], m["subject"].lower(), m["book"].lower(), m["chapter_title"].lower(), m["subtopic"].lower())
         if dedup_key in seen_keys:
             duplicate_rows.append({"line": idx, "row": m, "reason": "Duplicate chapter/concept key in import batch"})
             continue
@@ -97,8 +112,8 @@ def preview_curriculum_rows(
             continue
 
         ch_row = conn.execute(
-            "SELECT * FROM curriculum_chapters WHERE book_id = ? AND chapter_order = ?",
-            (book_row["book_id"], m["chapter_order"]),
+            "SELECT * FROM curriculum_chapters WHERE book_id = ? AND LOWER(chapter_title) = LOWER(?) ORDER BY chapter_order LIMIT 1",
+            (book_row["book_id"], m["chapter_title"]),
         ).fetchone()
         if not ch_row:
             additions.append({"line": idx, "type": "chapter", "row": m})
@@ -107,10 +122,10 @@ def preview_curriculum_rows(
         # Check title correction or new concept
         if ch_row["chapter_title"] != m["chapter_title"]:
             updates.append({"line": idx, "type": "chapter_title_update", "old": ch_row["chapter_title"], "new": m["chapter_title"], "row": m})
-        elif m["concept"]:
+        elif m["subtopic"]:
             con_row = conn.execute(
                 "SELECT * FROM curriculum_concepts WHERE chapter_id = ? AND LOWER(concept_title) = LOWER(?)",
-                (ch_row["chapter_id"], m["concept"]),
+                (ch_row["chapter_id"], m["subtopic"]),
             ).fetchone()
             if not con_row:
                 additions.append({"line": idx, "type": "concept", "row": m})
@@ -119,11 +134,9 @@ def preview_curriculum_rows(
         else:
             unchanged += 1
 
-        if m["row_id"] and ch_row["external_row_key"] and ch_row["external_row_key"] != m["row_id"] and not m["concept"]:
-            unmatched_records.append({"line": idx, "row": m, "reason": f"Row ID mismatch (existing {ch_row['external_row_key']} vs {m['row_id']})"})
-
     return {
         "total_rows": len(rows),
+        "rows": preview_rows,
         "additions": additions,
         "updates": updates,
         "duplicate_rows": duplicate_rows,
@@ -140,20 +153,25 @@ def apply_curriculum_rows(
     actor_person_id: str | None,
     source_name: str,
     mapping: dict[str, str],
-    default_year: str = "2026-27",
+    default_year: str = CURRENT_ACADEMIC_YEAR,
 ) -> dict[str, int]:
     """Idempotently apply curriculum rows while retaining stable internal book_id, chapter_id, and concept_id."""
     now = utc_now_iso()
     summary = {"books_added": 0, "chapters_added": 0, "chapters_updated": 0, "concepts_added": 0, "skipped": 0}
     seen_keys: set[tuple[Any, ...]] = set()
 
+    # Callers wrap the complete import in a transaction. SQLite takes a write
+    # lock at BEGIN IMMEDIATE. Serialize PostgreSQL imports before allocating orders.
+    if conn.dialect == "postgres":
+        conn.execute("LOCK TABLE curriculum_books IN SHARE ROW EXCLUSIVE MODE")
+
     for raw in rows:
-        m = _extract_mapped_row(raw, mapping, default_year)
-        if m["grade"] is None or not m["subject"] or m["chapter_order"] is None or not m["chapter_title"]:
+        m = _extract_mapped_row(conn, raw, mapping, default_year)
+        if m["grade"] is None or not m["subject"] or not m["chapter_title"]:
             summary["skipped"] += 1
             continue
 
-        dedup_key = (m["year"], m["grade"], m["subject"].lower(), m["book"].lower(), m["chapter_order"], m["concept"].lower())
+        dedup_key = (m["year"], m["grade"], m["subject"].lower(), m["book"].lower(), m["chapter_title"].lower(), m["subtopic"].lower())
         if dedup_key in seen_keys:
             summary["skipped"] += 1
             continue
@@ -183,8 +201,8 @@ def apply_curriculum_rows(
             summary["books_added"] += 1
 
         ch_row = conn.execute(
-            "SELECT chapter_id, chapter_title FROM curriculum_chapters WHERE book_id = ? AND chapter_order = ?",
-            (book_id, m["chapter_order"]),
+            "SELECT chapter_id, chapter_title FROM curriculum_chapters WHERE book_id = ? AND LOWER(chapter_title) = LOWER(?) ORDER BY chapter_order LIMIT 1",
+            (book_id, m["chapter_title"]),
         ).fetchone()
         if ch_row:
             chapter_id = ch_row["chapter_id"]
@@ -195,6 +213,10 @@ def apply_curriculum_rows(
                 )
                 summary["chapters_updated"] += 1
         else:
+            next_order = conn.execute(
+                "SELECT COALESCE(MAX(chapter_order), 0) + 1 AS next_order FROM curriculum_chapters WHERE book_id = ?",
+                (book_id,),
+            ).fetchone()["next_order"]
             chapter_id = f"CH-{uuid.uuid4().hex[:8].upper()}"
             conn.execute(
                 """
@@ -203,14 +225,14 @@ def apply_curriculum_rows(
                     source_row_json, required_coverage_note, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?)
                 """,
-                (chapter_id, book_id, m["chapter_order"], m["chapter_title"], m["row_id"], json.dumps(m["raw"], ensure_ascii=False), now, now),
+                (chapter_id, book_id, next_order, m["chapter_title"], m["row_id"], json.dumps(m["raw"], ensure_ascii=False), now, now),
             )
             summary["chapters_added"] += 1
 
-        if m["concept"]:
+        if m["subtopic"]:
             existing_con = conn.execute(
                 "SELECT concept_id FROM curriculum_concepts WHERE chapter_id = ? AND LOWER(concept_title) = LOWER(?)",
-                (chapter_id, m["concept"]),
+                (chapter_id, m["subtopic"]),
             ).fetchone()
             if not existing_con:
                 max_ord = conn.execute(
@@ -224,7 +246,7 @@ def apply_curriculum_rows(
                         concept_id, chapter_id, concept_order, concept_title, external_key, created_at, updated_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (concept_id, chapter_id, int(max_ord["mo"]) + 1, m["concept"], m["row_id"], now, now),
+                    (concept_id, chapter_id, int(max_ord["mo"]) + 1, m["subtopic"], m["row_id"], now, now),
                 )
                 summary["concepts_added"] += 1
 
