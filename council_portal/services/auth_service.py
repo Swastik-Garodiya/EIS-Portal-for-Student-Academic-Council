@@ -1,16 +1,21 @@
-"""Authentication, RBAC, leadership inspection, senior account resets, audit log, and My Activity."""
+"""Authentication, council roles, audit records and personal activity."""
 
 from __future__ import annotations
 
 import json
 from council_portal.config import ROLE_DEFINITIONS, SENIOR_ROLES, PortalConfig
 from council_portal.db import DbConnection, transaction, utc_now_iso
-import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from council_portal.security import check_rate_limit, generate_token, hash_password, reset_rate_limit, verify_password
+from council_portal.security import (
+    check_rate_limit,
+    generate_token,
+    hash_password,
+    reset_rate_limit,
+    verify_password,
+)
 
 
 @dataclass
@@ -27,9 +32,7 @@ class UserContext:
     active_role_code: str
     csrf_token: str
     session_id: str
-    # Leadership inspection: actor_person_id is always the real signed-in leader;
-    # inspected_person is set when viewing another member's workspace in viewing/acting mode.
-    inspected_person: dict[str, Any] | None = None
+    must_change_password: bool = False
 
     @property
     def role_codes(self) -> set[str]:
@@ -39,38 +42,19 @@ class UserContext:
     def is_senior(self) -> bool:
         return bool(self.role_codes & SENIOR_ROLES)
 
-    @property
-    def is_leadership(self) -> bool:
-        return self.is_senior
-
-    @property
-    def effective_person_id(self) -> str:
-        return self.inspected_person["person_id"] if self.inspected_person else self.person_id
-
-    @property
-    def effective_roles(self) -> list[dict[str, Any]]:
-        return self.inspected_person["roles"] if self.inspected_person else self.roles
-
-    @property
-    def effective_role_codes(self) -> set[str]:
-        return {r["role_code"] for r in self.effective_roles}
-
     def has_role(self, *codes: str) -> bool:
         return bool(self.role_codes & set(codes))
 
-    def has_effective_role(self, *codes: str) -> bool:
-        return bool(self.effective_role_codes & set(codes))
-
     def section_scopes(self) -> list[tuple[int, str]]:
         scopes: list[tuple[int, str]] = []
-        for r in self.effective_roles:
+        for r in self.roles:
             if r["role_code"] in {"class_rep", "grade_rep"} and r["grade"] is not None and r["section"]:
                 scopes.append((int(r["grade"]), str(r["section"])))
         return scopes
 
     def grade_scopes(self) -> list[int]:
         grades: list[int] = []
-        for r in self.effective_roles:
+        for r in self.roles:
             if r["role_code"] == "grade_rep" and r["grade"] is not None:
                 grades.append(int(r["grade"]))
         return grades
@@ -171,7 +155,7 @@ def load_person_with_roles(conn: DbConnection, person_id: str, academic_year: st
         (person_id, academic_year),
     ).fetchall()
     person_dict = dict(row)
-    person_dict["roles"] = [dict(r) for r in roles]
+    person_dict["roles"] = [dict(r) for r in roles if r["role_code"] in ROLE_DEFINITIONS]
     return person_dict
 
 
@@ -193,11 +177,19 @@ def authenticate_user(
     if not allowed:
         return None, f"Too many login attempts. Try again in {retry_after} seconds."
 
-    person = conn.execute("SELECT * FROM persons WHERE council_id = ?", (cid,)).fetchone()
-    if not person or not verify_password(password or "", person["password_hash"]):
-        return None, "Invalid council ID or password."
+    matches = conn.execute("SELECT * FROM persons WHERE lower(trim(email)) = lower(?)", (cid,)).fetchall()
+    person = matches[0] if len(matches) == 1 else None
+    if (
+        not cid.lower().endswith("@gmail.com")
+        or not person
+        or not verify_password(password or "", person["password_hash"])
+    ):
+        return None, "Invalid User ID or password."
     if not person["is_active"]:
-        return None, "This council account has been deactivated. Contact a General Secretary or Academic Head."
+        return (
+            None,
+            "This council account has been deactivated. Contact a General Secretary or Academic Head.",
+        )
 
     roles = conn.execute(
         """
@@ -206,7 +198,7 @@ def authenticate_user(
         """,
         (person["person_id"], config.academic_year),
     ).fetchall()
-    if not roles and not person["is_backend_operator"]:
+    if not any(r["role_code"] in ROLE_DEFINITIONS for r in roles):
         return None, "No active council post assigned for the current academic year."
 
     reset_rate_limit(conn, f"login:{client_ip}:{cid.lower()}")
@@ -240,6 +232,7 @@ def authenticate_user(
         )
 
     return {
+        "must_change_password": bool(person["must_change_password"]),
         "session_id": session_id,
         "csrf_token": csrf_token,
         "person_id": person["person_id"],
@@ -251,7 +244,6 @@ def resolve_user_context(
     config: PortalConfig,
     session_id: str | None,
     active_role_override: str | None = None,
-    inspect_person_id: str | None = None,
 ) -> UserContext | None:
     if not session_id:
         return None
@@ -267,11 +259,15 @@ def resolve_user_context(
     person = load_person_with_roles(conn, sess["person_id"], config.academic_year)
     if not person or not person["is_active"]:
         return None
-    if not person["roles"] and not person["is_backend_operator"]:
+    if not person["roles"]:
         return None
 
     role_codes = [r["role_code"] for r in person["roles"]]
-    active_role = active_role_override if active_role_override in role_codes else (role_codes[0] if role_codes else "backend_operator")
+    active_role = (
+        active_role_override
+        if active_role_override in role_codes
+        else (role_codes[0] if role_codes else "backend_operator")
+    )
 
     ctx = UserContext(
         person_id=person["person_id"],
@@ -286,75 +282,15 @@ def resolve_user_context(
         active_role_code=active_role,
         csrf_token=sess["csrf_token"],
         session_id=session_id,
+        must_change_password=bool(person["must_change_password"]),
     )
 
-    if inspect_person_id and inspect_person_id != ctx.person_id:
-        if not ctx.is_leadership:
-            return ctx
-        target = load_person_with_roles(conn, inspect_person_id, config.academic_year)
-        if target:
-            ctx.inspected_person = target
     return ctx
 
 
 def logout_session(conn: DbConnection, session_id: str) -> None:
     if session_id:
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
-
-
-def search_accounts(
-    conn: DbConnection,
-    academic_year: str,
-    *,
-    query: str = "",
-    role_code: str = "",
-    access_level: str = "",
-    active_filter: str = "",
-) -> list[dict[str, Any]]:
-    """Search account directory by SR number, name, council ID, post, or access level."""
-    rows = conn.execute("SELECT * FROM persons ORDER BY full_name ASC").fetchall()
-    results: list[dict[str, Any]] = []
-    q = (query or "").strip().lower()
-
-    for p in rows:
-        roles = conn.execute(
-            """
-            SELECT assignment_id, role_code, cell, grade, section, is_active
-            FROM role_assignments
-            WHERE person_id = ? AND academic_year = ?
-            ORDER BY assignment_id
-            """,
-            (p["person_id"], academic_year),
-        ).fetchall()
-        role_dicts = [dict(r) for r in roles]
-        active_roles = [r for r in role_dicts if r["is_active"]]
-        role_codes_set = {r["role_code"] for r in active_roles}
-        is_senior = bool(role_codes_set & SENIOR_ROLES)
-
-        if active_filter == "active" and not p["is_active"]:
-            continue
-        if active_filter == "inactive" and p["is_active"]:
-            continue
-        if role_code and role_code not in role_codes_set:
-            continue
-        if access_level == "senior" and not is_senior:
-            continue
-        if access_level == "secretary" and not any(rc.endswith("_sec") for rc in role_codes_set):
-            continue
-        if access_level == "member" and (is_senior or any(rc.endswith("_sec") for rc in role_codes_set)):
-            continue
-
-        if q:
-            role_labels = " ".join(ROLE_DEFINITIONS.get(r["role_code"], {}).get("label", r["role_code"]) for r in active_roles).lower()
-            haystack = f"{p['sr_number']} {p['full_name']} {p['council_id']} {p['email']} {role_labels}".lower()
-            if q not in haystack:
-                continue
-
-        entry = dict(p)
-        entry["roles"] = active_roles
-        entry["is_senior"] = is_senior
-        results.append(entry)
-    return results
 
 
 def reset_member_password(
@@ -393,21 +329,28 @@ def reset_member_password(
         actor_is_backend = bool(actor["is_backend_operator"])
 
         if not actor_is_senior and not actor_is_backend:
-            raise PermissionError("Only General Secretaries, Academic Head, Presidents, or a backend operator can reset passwords.")
+            raise PermissionError(
+                "Only General Secretaries, Academic Head, Presidents, or a backend operator can reset passwords."
+            )
 
         if target_is_senior:
             # Rule: "A senior account reset requires another authorised senior or an authorised backend operator."
             if actor_person_id == target_person_id and not actor_is_backend:
-                raise PermissionError("A senior account reset requires another authorised senior or an authorised backend operator.")
+                raise PermissionError(
+                    "A senior account reset requires another authorised senior or an authorised backend operator."
+                )
             if not (actor_is_senior and actor_person_id != target_person_id) and not actor_is_backend:
-                raise PermissionError("A senior account reset requires another authorised senior or an authorised backend operator.")
+                raise PermissionError(
+                    "A senior account reset requires another authorised senior or an authorised backend operator."
+                )
 
     new_hash = hash_password(new_password)
     with transaction(conn):
         conn.execute(
-            "UPDATE persons SET password_hash = ?, updated_at = ? WHERE person_id = ?",
+            "UPDATE persons SET password_hash = ?, must_change_password=TRUE, updated_at = ? WHERE person_id = ?",
             (new_hash, utc_now_iso(), target_person_id),
         )
+        conn.execute("DELETE FROM password_reset_otps WHERE user_id=?", (target_person_id,))
         # Invalidate existing sessions for target on password reset
         conn.execute("DELETE FROM sessions WHERE person_id = ?", (target_person_id,))
         record_audit(
@@ -416,127 +359,12 @@ def reset_member_password(
             action="password_reset",
             entity_type="person",
             entity_id=target_person_id,
-            changed_fields={"via_backend_operator": via_backend_operator, "target_is_senior": target_is_senior},
+            changed_fields={
+                "via_backend_operator": via_backend_operator,
+                "target_is_senior": target_is_senior,
+            },
             summary=f"Password reset for {target['council_id']}",
         )
-
-
-def set_account_active(
-    conn: DbConnection,
-    config: PortalConfig,
-    *,
-    actor_person_id: str,
-    target_person_id: str,
-    is_active: bool,
-) -> None:
-    actor = load_person_with_roles(conn, actor_person_id, config.academic_year)
-    if not actor or not actor["is_active"]:
-        raise PermissionError("Actor inactive.")
-    if not any(r["role_code"] in SENIOR_ROLES for r in actor["roles"]) and not actor["is_backend_operator"]:
-        raise PermissionError("Only leadership or backend operators can activate/deactivate accounts.")
-    target = load_person_with_roles(conn, target_person_id, config.academic_year)
-    if not target:
-        raise ValueError("Target account not found.")
-    target_is_senior = any(r["role_code"] in SENIOR_ROLES for r in target["roles"])
-    if target_is_senior and actor_person_id == target_person_id and not is_active:
-        raise PermissionError("Cannot deactivate your own senior account.")
-
-    with transaction(conn):
-        conn.execute(
-            "UPDATE persons SET is_active = ?, updated_at = ? WHERE person_id = ?",
-            (1 if is_active else 0, utc_now_iso(), target_person_id),
-        )
-        if not is_active:
-            conn.execute("DELETE FROM sessions WHERE person_id = ?", (target_person_id,))
-        record_audit(
-            conn,
-            actor_person_id=actor_person_id,
-            action="account_status_change",
-            entity_type="person",
-            entity_id=target_person_id,
-            changed_fields={"is_active": is_active},
-            summary=f"{'Activated' if is_active else 'Deactivated'} account {target['council_id']}",
-        )
-
-
-def upsert_roster_member(
-    conn: DbConnection,
-    *,
-    actor_person_id: str | None,
-    sr_number: str,
-    council_id: str,
-    full_name: str,
-    email: str,
-    academic_year: str,
-    roles: list[dict[str, Any]],
-    password: str = "Council@2026",
-) -> str:
-    """Idempotently add or update a council member and their role assignments, preserving person_id across rollovers."""
-    now = utc_now_iso()
-    existing = conn.execute(
-        "SELECT person_id FROM persons WHERE sr_number = ? OR council_id = ?",
-        (sr_number.strip(), council_id.strip()),
-    ).fetchone()
-    if existing:
-        person_id = existing["person_id"]
-        conn.execute(
-            "UPDATE persons SET full_name = ?, email = ?, updated_at = ? WHERE person_id = ?",
-            (full_name.strip(), email.strip(), now, person_id),
-        )
-    else:
-        person_id = f"PER-{uuid.uuid4().hex[:8].upper()}"
-        conn.execute(
-            """
-            INSERT INTO persons (
-                person_id, sr_number, council_id, full_name, email, photo_url,
-                password_hash, is_active, is_backend_operator, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, '', ?, 1, 0, ?, ?)
-            """,
-            (person_id, sr_number.strip(), council_id.strip(), full_name.strip(), email.strip(), hash_password(password), now, now),
-        )
-
-    for r in roles:
-        rc = r["role_code"]
-        if rc not in ROLE_DEFINITIONS:
-            raise ValueError(f"Unknown role code: {rc}")
-        cell = ROLE_DEFINITIONS[rc]["cell"]
-        grade_val = int(r["grade"]) if r.get("grade") not in (None, "") else None
-        section_val = str(r["section"]).strip().upper() if r.get("section") not in (None, "") else None
-        ex_role = conn.execute(
-            """
-            SELECT assignment_id FROM role_assignments
-            WHERE person_id = ? AND academic_year = ? AND role_code = ?
-              AND COALESCE(grade, -1) = COALESCE(?, -1)
-              AND COALESCE(section, '') = COALESCE(?, '')
-            """,
-            (person_id, academic_year, rc, grade_val, section_val),
-        ).fetchone()
-        if not ex_role:
-            conn.execute(
-                """
-                INSERT INTO role_assignments (
-                    assignment_id, person_id, academic_year, role_code, cell,
-                    grade, section, is_active, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-                """,
-                (f"RA-{uuid.uuid4().hex[:10].upper()}", person_id, academic_year, rc, cell, grade_val, section_val, now, now),
-            )
-        else:
-            conn.execute(
-                "UPDATE role_assignments SET is_active = 1, updated_at = ? WHERE assignment_id = ?",
-                (now, ex_role["assignment_id"]),
-            )
-
-    record_audit(
-        conn,
-        actor_person_id=actor_person_id,
-        action="roster_upsert",
-        entity_type="person",
-        entity_id=person_id,
-        changed_fields={"academic_year": academic_year, "roles": roles},
-        summary=f"Roster updated for {full_name} ({sr_number})",
-    )
-    return person_id
 
 
 def get_my_activity(conn: DbConnection, person_id: str, limit: int = 80) -> list[dict[str, Any]]:

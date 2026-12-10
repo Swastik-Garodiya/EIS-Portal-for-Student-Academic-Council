@@ -49,68 +49,78 @@ def _database_url_from_env() -> str:
         )
     return neon_url or os.environ.get("EUROTOOLS_DATABASE_URL", "").strip()
 
+
 CURRENT_ACADEMIC_YEAR = os.environ.get("EUROTOOLS_ACADEMIC_YEAR", "2026-27")
 
 TIMETABLE_SLOTS = [
     "Assembly",
-    "Lecture 1",
-    "Lecture 2",
-    "Lecture 3",
-    "Lecture 4",
-    "Lecture 5",
-    "Lecture 6",
-    "Lecture 7",
-    "Lecture 8",
+    "Period 1",
+    "Period 2",
+    "Period 3",
+    "Period 4",
+    "Period 5",
+    "Period 6",
+    "Period 7",
+    "Period 8",
     "Stay-back",
 ]
 
 # Provisional slot bell timings (marked as school confirmation pending in CONFIG_CHECKLIST.md)
 DEFAULT_SLOT_TIMES = {
     "Assembly": "08:00 - 08:30",
-    "Lecture 1": "08:35 - 09:15",
-    "Lecture 2": "09:20 - 10:00",
-    "Lecture 3": "10:05 - 10:45",
-    "Lecture 4": "11:05 - 11:45",
-    "Lecture 5": "11:50 - 12:30",
-    "Lecture 6": "12:35 - 13:15",
-    "Lecture 7": "13:20 - 14:00",
-    "Lecture 8": "14:05 - 14:45",
+    "Period 1": "08:35 - 09:15",
+    "Period 2": "09:20 - 10:00",
+    "Period 3": "10:05 - 10:45",
+    "Period 4": "11:05 - 11:45",
+    "Period 5": "11:50 - 12:30",
+    "Period 6": "12:35 - 13:15",
+    "Period 7": "13:20 - 14:00",
+    "Period 8": "14:05 - 14:45",
     "Stay-back": "14:50 - 15:30",
 }
 
-DEFAULT_VENUES = [
-    "Assembly Hall",
-    "Room 01",
-    "Room 02",
-    "Room 05",
-    "Library Seminar Room",
-    "Resource Cell Room",
-    "Science Lab A",
-    "AV Room",
+DEFAULT_VENUES = [f"{grade}th {section}" for grade in range(6, 13) for section in "ABCD"] + [
+    "Library Basement",
+    "Digital Library",
+    "Innovation Lab",
 ]
 
 ROLE_DEFINITIONS = {
-    "class_rep": {"label": "Class representative", "cell": "Representatives", "is_senior": False},
-    "grade_rep": {"label": "Grade representative", "cell": "Representatives", "is_senior": False},
-    "mentor": {"label": "Student mentor", "cell": "Student Support", "is_senior": False},
-    "student_support_sec": {"label": "Student Support secretary", "cell": "Student Support", "is_senior": False},
-    "curator": {"label": "Content curator", "cell": "Academic Resource", "is_senior": False},
-    "resource_sec": {"label": "Academic Resource secretary", "cell": "Academic Resource", "is_senior": False},
-    "analyst": {"label": "Academic analyst", "cell": "Research and Insights", "is_senior": False},
-    "research_sec": {"label": "Research and Insights secretary", "cell": "Research and Insights", "is_senior": False},
-    "general_sec": {"label": "General Secretary", "cell": "Leadership", "is_senior": True},
-    "academic_head": {"label": "Academic Head", "cell": "Leadership", "is_senior": True},
-    "president": {"label": "President", "cell": "Leadership", "is_senior": True},
+    "class_rep": {"label": "Class Representative", "cell": "Representatives", "is_senior": False},
+    "grade_rep": {"label": "Grade Representative", "cell": "Representatives", "is_senior": False},
+    "mentor": {"label": "Student Mentor", "cell": "Student Support", "is_senior": False},
+    "student_support_sec": {
+        "label": "Student Support Secretary",
+        "cell": "Student Support",
+        "is_senior": False,
+    },
+    "curator": {"label": "Content Curator", "cell": "Academic Resources", "is_senior": False},
+    "resource_sec": {
+        "label": "Academic Resources Secretary",
+        "cell": "Academic Resources",
+        "is_senior": False,
+    },
+    "analyst": {"label": "Academic Analyst", "cell": "Research and Insights", "is_senior": False},
+    "research_sec": {
+        "label": "Research and Insights Secretary",
+        "cell": "Research and Insights",
+        "is_senior": False,
+    },
+    "general_sec": {"label": "General Secretary", "cell": "Core Team", "is_senior": True},
+    "academic_head": {"label": "Academic Head", "cell": "Core Team", "is_senior": True},
+    "president": {"label": "President", "cell": "Core Team", "is_senior": True},
 }
 
 SENIOR_ROLES = {"general_sec", "academic_head", "president"}
 SECRETARY_ROLES = {"student_support_sec", "resource_sec", "research_sec", "general_sec"}
-ALL_GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-JUNIOR_GRADES = [1, 2, 3, 4, 5, 6, 7, 8]
+ALL_GRADES = list(range(6, 13))
+JUNIOR_GRADES = list(range(6, 12))
 DEFAULT_SECTIONS = ["A", "B", "C", "D"]
 
 ALLOWED_UPLOAD_EXTENSIONS = {
     ".pdf": "pdf",
+    ".mp4": "link",
+    ".webm": "link",
     ".doc": "worksheet",
     ".docx": "worksheet",
     ".xlsx": "worksheet",
@@ -123,8 +133,24 @@ ALLOWED_UPLOAD_EXTENSIONS = {
 }
 
 BLOCKED_UPLOAD_EXTENSIONS = {
-    ".exe", ".bat", ".cmd", ".sh", ".ps1", ".js", ".mjs", ".html", ".htm",
-    ".svg", ".php", ".py", ".rb", ".pl", ".dll", ".msi", ".vbs", ".jar",
+    ".exe",
+    ".bat",
+    ".cmd",
+    ".sh",
+    ".ps1",
+    ".js",
+    ".mjs",
+    ".html",
+    ".htm",
+    ".svg",
+    ".php",
+    ".py",
+    ".rb",
+    ".pl",
+    ".dll",
+    ".msi",
+    ".vbs",
+    ".jar",
 }
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
@@ -136,22 +162,46 @@ class PortalConfig:
     # Use the unpooled Neon URL only if the pooled URL was not supplied.
     # Keep the legacy project-specific variable as a local development fallback.
     database_url: str = field(default_factory=_database_url_from_env)
-    db_path: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_DB_PATH", str(BASE_DIR / "data" / "eurotools.db"))))
-    upload_dir: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_UPLOAD_DIR", str(BASE_DIR / "data" / "private_uploads"))))
-    mailbox_dir: Path = field(default_factory=lambda: Path(os.environ.get("EUROTOOLS_MAILBOX_DIR", str(BASE_DIR / "data" / "test_mailbox"))))
-    secret_key: str = field(default_factory=lambda: os.environ.get("EUROTOOLS_SECRET_KEY", "dev-only-change-in-production-secret-key"))
-    base_url: str = field(default_factory=lambda: os.environ.get("EUROTOOLS_BASE_URL", "http://127.0.0.1:8000"))
-    school_sender: str = field(default_factory=lambda: os.environ.get("EUROTOOLS_MAIL_SENDER", "Eurotools Academics Council <council-noreply@eis-sikar.example.edu>"))
-    mail_transport: str = field(default_factory=lambda: os.environ.get("EUROTOOLS_MAIL_TRANSPORT", "fixture_mailbox"))
-    smtp_host: str = field(default_factory=lambda: os.environ.get("EUROTOOLS_SMTP_HOST", ""))
-    smtp_port: int = field(default_factory=lambda: int(os.environ.get("EUROTOOLS_SMTP_PORT", "587")))
-    smtp_user: str = field(default_factory=lambda: os.environ.get("EUROTOOLS_SMTP_USER", ""))
-    smtp_password: str = field(default_factory=lambda: os.environ.get("EUROTOOLS_SMTP_PASSWORD", ""))
+    db_path: Path = field(
+        default_factory=lambda: Path(
+            os.environ.get("EUROTOOLS_DB_PATH", str(BASE_DIR / "data" / "eurotools.db"))
+        )
+    )
+    supabase_url: str = field(default_factory=lambda: os.getenv("SUPABASE_URL", ""))
+    supabase_key: str = field(default_factory=lambda: os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""), repr=False)
+    supabase_bucket: str = field(default_factory=lambda: os.getenv("SUPABASE_STORAGE_BUCKET", ""))
+    upload_dir: Path = field(
+        default_factory=lambda: Path(
+            os.environ.get("EUROTOOLS_UPLOAD_DIR", str(BASE_DIR / "data" / "private_uploads"))
+        )
+    )
+    mailbox_dir: Path = field(
+        default_factory=lambda: Path(
+            os.environ.get("EUROTOOLS_MAILBOX_DIR", str(BASE_DIR / "data" / "test_mailbox"))
+        )
+    )
+    secret_key: str = field(
+        default_factory=lambda: os.environ.get(
+            "EUROTOOLS_SECRET_KEY", "dev-only-change-in-production-secret-key"
+        )
+    )
+    base_url: str = field(
+        default_factory=lambda: os.environ.get("EUROTOOLS_BASE_URL", "http://127.0.0.1:8000")
+    )
+    school_sender: str = field(
+        default_factory=lambda: os.environ.get(
+            "EUROTOOLS_MAIL_SENDER", "Student Academic Council <council-noreply@eis-sikar.example.edu>"
+        )
+    )
+    mail_transport: str = field(default_factory=lambda: "smtp")
+    smtp_host: str = field(default_factory=lambda: os.getenv("SMTP_HOST") or "smtp.gmail.com")
+    smtp_port: int = field(default_factory=lambda: int(os.getenv("SMTP_PORT") or "587"))
+    smtp_user: str = field(default_factory=lambda: os.environ.get("SMTP_USER", ""))
+    smtp_password: str = field(default_factory=lambda: os.environ.get("SMTP_APP_PASSWORD", ""))
     academic_year: str = CURRENT_ACADEMIC_YEAR
     # Configurable defaults from "Proposed" items in the production brief
     allow_next_chapter_while_pending: bool = True
     enable_optional_internal_score: bool = True
-    induction_cutoff_iso: str = os.environ.get("EUROTOOLS_INDUCTION_CUTOFF", "2026-12-26T00:00:00+05:30")
     both_secretaries_receive_new_items: bool = True
     session_ttl_hours: int = 12
     login_rate_limit_attempts: int = 10

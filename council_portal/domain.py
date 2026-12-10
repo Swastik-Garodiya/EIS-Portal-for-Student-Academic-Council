@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, timedelta
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from council_portal.config import IST, TIMETABLE_SLOTS
 
@@ -55,14 +55,22 @@ def validate_slot(slot: str) -> str:
     return slot
 
 
-def validate_safe_external_url(url: str) -> str:
-    cleaned = (url or "").strip()
-    if not cleaned:
-        raise ValueError("Resource URL is required.")
-    parsed = urlparse(cleaned)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise ValueError("Resource URL must be a valid http:// or https:// link.")
-    return cleaned
+def normalize_youtube_url(url: str) -> str:
+    parsed = urlparse(url.strip())
+    host = parsed.netloc.lower()
+    path = parsed.path.rstrip("/")
+    video_id = ""
+    if parsed.scheme in {"http", "https"}:
+        if host == "youtu.be":
+            video_id = path.removeprefix("/")
+        elif host in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+            if path == "/watch":
+                video_id = parse_qs(parsed.query).get("v", [""])[0]
+            elif path.startswith("/shorts/"):
+                video_id = path.removeprefix("/shorts/")
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", video_id):
+        raise ValueError("Enter a YouTube watch, youtu.be, or YouTube Shorts link.")
+    return f"https://www.youtube.com/watch?v={video_id}"
 
 
 def week_monday(target_date: date) -> date:

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlencode
 
-from council_portal.config import ALLOWED_UPLOAD_EXTENSIONS, BLOCKED_UPLOAD_EXTENSIONS, MAX_UPLOAD_BYTES, PortalConfig
+from council_portal.config import ALLOWED_UPLOAD_EXTENSIONS, BLOCKED_UPLOAD_EXTENSIONS, MAX_UPLOAD_BYTES
 from council_portal.db import DbConnection
 
 
@@ -143,9 +143,13 @@ def validate_upload_file(filename: str, content: bytes) -> tuple[str, str]:
     if ext == ".pdf" and not head.lstrip().startswith(b"%PDF"):
         raise ValueError("File claims .pdf extension but does not start with a valid PDF header.")
 
+    if ext==".mp4" and head[4:8]!=b"ftyp" or ext==".webm" and not head.startswith(bytes.fromhex("1a45dfa3")):
+        raise ValueError("Invalid video file.")
     kind = ALLOWED_UPLOAD_EXTENSIONS[ext]
     mime_map = {
         ".pdf": "application/pdf",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
         ".doc": "application/msword",
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

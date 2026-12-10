@@ -1,42 +1,37 @@
-# Eurotools Academics Vertical Council Portal
+# EIS Student Academic Council Portal
 
-Council operating portal for **Euro International School, Sikar** (Academic Year 2026–27).
+This WSGI application serves council members in Grades 6–12. Open `/login` with a registered Gmail User ID. On first login the member chooses a new password and lands on My Activity.
 
-> **Note on existing repository:** The workspace `d:\AntiGravity_EIS_SAC` started empty without the existing Eurotools codebase. Existing Grade 10 and Grade 12 board pages (`/`, `/boards/grade-10`, `/boards/grade-12`) are implemented here as clearly labelled integration fixtures so cross-route verification works end-to-end until connected to the authoritative Eurotools repository.
+## Run
 
-## Quick Start (Development)
-```powershell
-python app.py serve --seed --host 127.0.0.1 --port 8000
-```
-Open `http://127.0.0.1:8000` (existing board fixture + Council entry) or `http://127.0.0.1:8000/council`.
-Test fixture password for seeded accounts: `Council@2026`.
-
-### Using PostgreSQL
-1. Create a virtual environment and install the PostgreSQL driver:
-   ```powershell
-   python -m venv .venv
-   .venv\Scripts\pip install -r requirements.txt
-   ```
-2. Set `DATABASE_URL` (preferred, including Neon) or the local-development fallback `EUROTOOLS_DATABASE_URL`, e.g.:
-   ```powershell
-   $env:EUROTOOLS_DATABASE_URL = "postgresql://postgres:<password>@localhost:5432/eurotools"
-   .venv\Scripts\python app.py init-db
-   .venv\Scripts\python app.py seed
-   .venv\Scripts\python app.py serve --host 127.0.0.1 --port 8000
-   ```
-When `DATABASE_URL` / `DATABASE_URL_UNPOOLED` / `EUROTOOLS_DATABASE_URL` is unset, local development falls back to SQLite (`data/eurotools.db`). If both Neon URLs are set, `DATABASE_URL` (pooled) takes precedence. A Neon-linked app refuses to start without either Neon URL, and public or production-mode serving refuses SQLite unless `EUROTOOLS_ALLOW_SQLITE=1` is explicitly set for a temporary deployment.
-
-## Running Automated Tests
-```powershell
-python -m unittest discover -s tests -v
+```sh
+python -m pip install -r requirements.txt
+python app.py init-db
+python app.py serve --host 127.0.0.1 --port 8000
 ```
 
-## Key Routes & Architecture
-- **Board Fixtures**: `/`, `/boards/grade-10`, `/boards/grade-12`
-- **Auth, Workspace & Leadership**: `/council/login`, `/council`, `/council/activity`, `/council/leadership`, `/council/leadership/calendar`, `/council/leadership/monthly`, `/council/leadership/drilldown/{category}`
-- **Mentoring**: `/council/mentoring`, `/council/mentoring/requests/{id}`, `/council/mentoring/series/{id}`, `/council/mentoring/feedback/{id}`
-- **Curriculum & Resources**: `/council/curriculum`, `/council/curriculum/import`, `/council/curriculum/tasks/{id}`, `/council/curriculum/approved`, `/council/files/{version_id}`
-- **Academic Analysts**: `/council/analyst`, `/council/analyst/induction/{id}`, `/council/analyst/observations/{id}`, `/council/analyst/reports/{id}`
-- **Operations**: `/council/ops` (Gmail outbox, retries, ambiguous send reconciliation, pause toggle, audit log)
+The existing service entry point remains `app.py serve`. Forward the site root and static files through the existing reverse proxy. The server runs a background mail worker. A one-time worker run is available with `python app.py worker`.
 
-See [CONFIG_CHECKLIST.md](CONFIG_CHECKLIST.md) for unresolved school-owned inputs and [MIGRATIONS_AND_ROLLBACK.md](MIGRATIONS_AND_ROLLBACK.md) for migration, backup, and rollback procedures.
+## Manage members
+
+```sh
+python app.py create-user --role "<official post>" --sr-no "<SR number>" --user-id "<registered Gmail>" --name "Swastik Agarwal" --grade "<6–12>" --section "<A–D>" --password "<initial password>"
+python app.py clean-fixtures
+```
+
+Use President, Academic Head or General Secretary for an admin. The create command accepts an official post label or its internal role code. The cleanup command identifies historical fixtures by the seeded person ID, SR number and login together. It removes their dependent operational records and leaves catalog rows in place.
+
+## Workflows
+
+Each member sees My Activity and a weekly Calendar. Secretaries manage their own area. Admins also manage Council Members and download the three separate CSVs from Review. Customize observation and mentoring feedback prompts in `council_portal/question_configs.py`. Existing responses retain their question text.
+
+Academic Resources accepts local CSV, XLSX and XLS curriculum files. The four headers are Grade, Subject, Chapter Title and Subtopic. Previewing a file stages it for the importing account. Committing it adds missing catalog entries.
+
+## Verification
+
+```sh
+python scripts/extract_logo.py
+python -m unittest discover -v
+```
+
+Tests use temporary SQLite databases by default. For integration tests against a local PostgreSQL server, set `EUROTOOLS_TEST_POSTGRES=1` and `EUROTOOLS_DATABASE_URL` to a test database where the account can create temporary test schemas.

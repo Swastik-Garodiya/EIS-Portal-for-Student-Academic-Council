@@ -1,50 +1,20 @@
-# Setup, Migrations, Backup, and Rollback Guide
+# Database and storage operations
 
-## 1. Environment Variables (Production & Staging)
-Keep all secrets outside the repository:
-- `EUROTOOLS_DATABASE_URL` (or `DATABASE_URL`): PostgreSQL connection URI (e.g. `postgresql://eurotools:<password>@localhost:5432/eurotools`). When unset, falls back to local SQLite (`EUROTOOLS_DB_PATH`).
-- `EUROTOOLS_SECRET_KEY`: Random 32+ byte secret for signed private file URLs.
-- `EUROTOOLS_BASE_URL`: Public URL of the portal (for Gmail deep links, e.g. `https://eurotools.school.edu`).
-- `EUROTOOLS_DB_PATH`: Path to SQLite database file when PostgreSQL is not configured (default `data/eurotools.db`).
-- `EUROTOOLS_UPLOAD_DIR`: Private upload storage directory outside web root (default `data/private_uploads`).
-- `EUROTOOLS_MAIL_TRANSPORT`: `fixture_mailbox` (dev/staging) or `smtp` (production).
-- `EUROTOOLS_MAIL_SENDER`, `EUROTOOLS_SMTP_HOST`, `EUROTOOLS_SMTP_PORT`, `EUROTOOLS_SMTP_USER`, `EUROTOOLS_SMTP_PASSWORD`.
-- `EUROTOOLS_COOKIE_SECURE`: Set to `1` behind HTTPS in production.
-- `EUROTOOLS_INDUCTION_CUTOFF`: ISO-8601 IST timestamp (default `2026-12-26T00:00:00+05:30`).
+Set `DATABASE_URL` to the Neon connection string. `DATABASE_URL_UNPOOLED` is the direct connection for migration work. Local development supports `EUROTOOLS_DATABASE_URL` and SQLite at `EUROTOOLS_DB_PATH`. Set `EUROTOOLS_COOKIE_SECURE=1` behind HTTPS and `EUROTOOLS_BASE_URL` to the portal origin for notification links.
 
-## 2. Setup and Migration Commands
-```powershell
-# 1. Apply forward SQL migrations (idempotent)
-python app.py init-db
+## Upgrade
 
-# 2. Seed the 12 official induction cases only (for staging/prod without test roster)
-python app.py seed --no-fixtures
+1. Take a database snapshot with `python app.py backup --dest backups` or the Neon backup facility. Save any historical analyst induction work needed for archival before this upgrade.
+2. Run `python app.py init-db`. Both backends record numbered migrations transactionally. Migration 002 adds password reset state, preview and assignment metadata, structured reports and feedback. It normalizes timetable period names and removes the obsolete induction tables. Existing curriculum books, chapters and concepts retain their original values.
+3. Restart the existing portal service. Verify `/login`, first-password change, member navigation and Calendar.
+4. Run `python app.py clean-fixtures` when ready to remove the historical demo roster and dependent work.
 
-# 2b. Or seed induction cases + clearly labelled development test fixtures
-python app.py seed
+## Files and delivery
 
-# 3. Start portal + background mail worker
-python app.py serve --host 127.0.0.1 --port 8000
+Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_STORAGE_BUCKET` for a public object bucket. The application stores per-object permanent URLs. Keep the service role key on the server. Run `python app.py cleanup-storage` to reconcile unreferenced objects within the current database namespace.
 
-# 4. Run mail queue worker once manually (if running externally)
-python app.py worker
+Configure Gmail with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_APP_PASSWORD` and `SMTP_FROM_NAME`. Port 587 uses STARTTLS and port 465 uses implicit TLS. OTPs expire after ten minutes. Delivery failures are logged. Scheduling writes notification jobs in the same database transaction as the assignment.
 
-# 5. Backend-operator senior account password reset
-python app.py reset-senior --council-id sumit.kumar --password "<new-strong-password>"
-```
+## Restore
 
-## 3. Pre-Migration Snapshot & Coordinated Restore
-Always snapshot the database AND `data/private_uploads/` together before applying schema or data updates:
-```powershell
-python app.py backup --dest backups
-```
-To restore a snapshot:
-1. Stop the web process and mail worker.
-2. Restore both `eurotools.db` (remove any stale `-wal`/`-shm` sidecars) and `private_uploads/` from the same `backups/eurotools_snapshot_<timestamp>/` folder so database file pointers and stored binaries stay consistent.
-3. Start the portal with outgoing mail paused (`POST /council/ops/mail/pause`) while reconciling any `ambiguous` mail events in `/council/ops`.
-
-## 4. Incident Recovery & Migration-Compatible Rollback
-- **Pause outgoing mail without losing events**: Open `/council/ops` and click **Pause outgoing mail**. Workflow changes continue writing `pending` events safely in the database; resume once reconciled.
-- **Disable council routes**: Route `/council/*` to a maintenance response at the reverse proxy/router while leaving `/`, `/boards/grade-10`, and `/boards/grade-12` active.
-- **Application rollback**: `migrations/001_initial_council.sql` uses additive tables/indexes (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`). Application code rollbacks within the same schema family do not require destructive `DROP` migrations; any future schema changes must add nullable columns or new tables first so previous application versions remain compatible during rollback.
-- **Reconcile delivery before replay**: Inspect `ambiguous` mail rows in `/council/ops` against the provider send log and choose **Confirm sent** or **Requeue safely** before resuming the worker.
+Stop the web service and worker before restoration. Restore the pre-upgrade database snapshot and corresponding object-storage backup together, then restart the matching application version. A database snapshot contains file metadata. Restoring deleted file contents requires the storage backup.

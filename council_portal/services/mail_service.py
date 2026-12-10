@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import ssl
+from email.utils import formataddr
 import smtplib
 import uuid
 from email.message import EmailMessage
@@ -95,7 +99,7 @@ def enqueue_mail_events(
                 f"Open record (council sign-in required): {full_link}",
                 "",
                 "Note: Reading this notification does not complete the task in the portal.",
-                "— Eurotools Academics Council, Euro International School, Sikar",
+                "— Student Academic Council, Euro International School, Sikar",
             ]
         )
         body_text = "\n".join(lines)
@@ -187,17 +191,19 @@ def _send_via_fixture_mailbox(config: PortalConfig, mail_row: Any) -> str:
 
 
 def _send_via_smtp(config: PortalConfig, mail_row: Any) -> str:
-    if not config.smtp_host:
-        raise RuntimeError("SMTP transport configured but EUROTOOLS_SMTP_HOST is empty.")
+    if not config.smtp_user or not config.smtp_password:
+        logging.warning("Gmail delivery unavailable. Configure SMTP_USER and SMTP_APP_PASSWORD.")
+        raise ValueError("Gmail delivery is not configured.")
     msg = EmailMessage()
-    msg["From"] = mail_row["sender_address"]
+    msg["From"] = formataddr((os.getenv("SMTP_FROM_NAME") or "Student Academic Council", config.smtp_user))
     msg["To"] = mail_row["recipient_email"]
     msg["Subject"] = mail_row["subject"]
     msg.set_content(mail_row["body_text"])
-    with smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=15) as server:
-        server.starttls()
-        if config.smtp_user:
-            server.login(config.smtp_user, config.smtp_password)
+    transport = smtplib.SMTP_SSL if config.smtp_port == 465 else smtplib.SMTP
+    with transport(config.smtp_host, config.smtp_port, timeout=15) as server:
+        if config.smtp_port != 465:
+            server.starttls(context=ssl.create_default_context())
+        server.login(config.smtp_user, config.smtp_password)
         server.send_message(msg)
     return f"smtp-{mail_row['mail_id']}"
 
@@ -213,13 +219,15 @@ def process_pending_mail(
     if is_mail_paused(conn):
         return {"sent": 0, "failed": 0, "ambiguous": 0, "skipped_paused": 1}
 
+    locking = " FOR UPDATE SKIP LOCKED" if conn.dialect == "postgres" else ""
     rows = conn.execute(
         """
         SELECT * FROM mail_events
         WHERE status = 'pending'
         ORDER BY created_at ASC
         LIMIT ?
-        """,
+        """
+        + locking,
         (limit,),
     ).fetchall()
 
@@ -277,6 +285,9 @@ def process_pending_mail(
             )
             stats["sent"] += 1
         except Exception as exc:
+            logging.warning(
+                "Council notification delivery failed for job %s (%s).", row["mail_id"], type(exc).__name__
+            )
             conn.execute(
                 """
                 UPDATE mail_events

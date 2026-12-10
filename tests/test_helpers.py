@@ -14,8 +14,7 @@ from urllib.parse import quote, urlencode
 
 from app import create_app
 from council_portal.config import PortalConfig
-from council_portal.db import get_connection, transaction
-from council_portal.seeds import seed_all
+
 
 
 class WSGIClient:
@@ -125,12 +124,12 @@ class WSGIClient:
         return code, hdrs, body.decode("utf-8", errors="replace")
 
     def login(self, council_id: str, password: str = "Council@2026") -> str:
-        code, hdrs, text = self.post("/council/login", data={"council_id": council_id, "password": password}, follow_redirects=True)
+        code, hdrs, text = self.post("/login", data={"user_id": council_id, "password": password}, follow_redirects=True)
         assert code == 200, f"Login failed for {council_id}: {code} {text[:200]}"
         return self.csrf_token()
 
     def csrf_token(self) -> str:
-        _, _, html_text = self.get("/council")
+        _, _, html_text = self.get("/activity")
         m = re.search(r'name="csrf_token" value="([^"]+)"', html_text)
         assert m, "CSRF token not found in /council"
         return m.group(1)
@@ -182,10 +181,4 @@ def make_test_env() -> tuple[PortalConfig, Any, _TestEnvGuard]:
         guard = _TestEnvGuard(tmp)
 
     app = create_app(cfg)
-    conn = get_connection(cfg)
-    try:
-        with transaction(conn):
-            seed_all(conn, cfg, include_fixtures=True)
-    finally:
-        conn.close()
     return cfg, app, guard

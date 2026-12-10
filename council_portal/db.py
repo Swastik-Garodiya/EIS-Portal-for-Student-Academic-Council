@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
+from dataclasses import replace
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -170,6 +172,9 @@ def transaction(conn: DbConnection) -> Iterator[DbConnection]:
 
 def apply_migrations(config: PortalConfig) -> list[str]:
     """Apply all pending numbered SQL migrations idempotently for PostgreSQL or SQLite."""
+    direct = os.getenv("DATABASE_URL_UNPOOLED")
+    if config.is_postgres and direct and config.database_url == os.getenv("DATABASE_URL"):
+        config = replace(config, database_url=direct)
     conn = get_connection(config)
     applied_now: list[str] = []
     try:
@@ -181,29 +186,19 @@ def apply_migrations(config: PortalConfig) -> list[str]:
             )
             """
         )
-        rows = conn.execute("SELECT version FROM schema_migrations").fetchall()
-        already_applied = {row["version"] for row in rows}
-        mig_dir = (MIGRATIONS_DIR / "postgres") if config.is_postgres else MIGRATIONS_DIR
-        migration_files = sorted(mig_dir.glob("*.sql"))
-        for mf in migration_files:
-            version = mf.name
-            if version in already_applied:
-                continue
-            sql = mf.read_text(encoding="utf-8")
-            if config.is_postgres:
-                with transaction(conn):
-                    conn.executescript(sql)
-                    conn.execute(
-                        "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
-                        (version, utc_now_iso()),
-                    )
-            else:
-                conn.executescript(sql)
-                conn.execute(
-                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
-                    (version, utc_now_iso()),
-                )
-            applied_now.append(version)
+        mig_dir = MIGRATIONS_DIR / "postgres" if config.is_postgres else MIGRATIONS_DIR
+        for mf in sorted(mig_dir.glob("*.sql")):
+            with transaction(conn):
+                if config.is_postgres:
+                    conn.execute("SELECT pg_advisory_xact_lock(19484218)")
+                if conn.execute(
+                    "SELECT version FROM schema_migrations WHERE version = ?", (mf.name,)
+                ).fetchone():
+                    continue
+                for statement in split_sql_statements(mf.read_text(encoding="utf-8-sig")):
+                    conn.execute(statement)
+                conn.execute("INSERT INTO schema_migrations VALUES (?, ?)", (mf.name, utc_now_iso()))
+                applied_now.append(mf.name)
     finally:
         conn.close()
     return applied_now
