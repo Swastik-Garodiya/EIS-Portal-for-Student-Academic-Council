@@ -7,7 +7,7 @@ from council_portal.security import check_rate_limit, hash_password, verify_pass
 from council_portal.services.auth_service import authenticate_user, get_my_activity, logout_session
 from council_portal.services.mail_service import _send_via_smtp
 from council_portal.web.router import Response
-from council_portal.web.templates import field, form, render_page, table
+from council_portal.web.templates import component, field, form, render_page, table
 
 
 def register_auth_routes(router):
@@ -16,24 +16,17 @@ def register_auth_routes(router):
         return Response.redirect("/activity")
 
     def screen(req, title, fields, submit, message="", extra=""):
-        body = f'<section class="card"><h1>{title}</h1>{message}{form(req, req.path, fields, submit)}{extra}</section>'
-        return Response.html(render_page(title=title, body_html=body, ctx=req.ctx))
+        body = component("auth", dict(title=title, message=message, recovery=extra,
+                                      fields=form(req, req.path, fields, submit)))
+        return Response.html(render_page(title=title, body=body, ctx=req.ctx))
 
     @router.get("/login", require_auth=False)
     def login(req):
         if req.ctx:
             return Response.redirect("/activity")
-        msg = "<p>Enter your User ID and password to log in to the portal.</p>"
-        if req.query_one("reset"):
-            msg += "<p>Password updated. Log in with your new password.</p>"
-        return screen(
-            req,
-            "Login",
-            field("User ID", "user_id", "email") + field("Password", "password", "password"),
-            "Login",
-            msg,
-            '<a href="/forgot-password">Forgot Password?</a>',
-        )
+        return screen(req, "Login", field("User ID", "user_id", "email") + field("Password", "password", "password"),
+                      "Login", "Password updated. Log in with your new password." if req.query_one("reset")
+                      else "Enter your User ID and password to log in to the portal.", True)
 
     @router.post("/login", require_auth=False)
     def sign_in(req):
@@ -178,12 +171,12 @@ def register_auth_routes(router):
     @router.get("/activity")
     def activity(req):
         rows = get_my_activity(req.conn, req.ctx.person_id)
-        body = "<h1>My Activity</h1>" + (
+        body = component("heading", dict(text="My Activity")) + (
             table(
                 ["Date", "Activity", "Status", "Outcome"],
                 ([r["created_at"][:10], r["action_label"], r["current_state"], r["outcome"]] for r in rows),
             )
             if rows
-            else '<section class="card">Your activity will appear here when work is assigned or submitted.</section>'
+            else component("notice", dict(text="Your activity will appear here when work is assigned or submitted."))
         )
-        return Response.html(render_page(title="My Activity", body_html=body, ctx=req.ctx))
+        return Response.html(render_page(title="My Activity", body=body, ctx=req.ctx))

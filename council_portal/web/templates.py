@@ -17,12 +17,8 @@ def role_label(code):
     return ROLE_DEFINITIONS.get(code, {}).get("label", code)
 
 
-def badge(status, label=None):
-    return f'<span class="badge">{esc(label or status)}</span>'
-
-
 def render_page(
-    *, title, body_html, ctx=None, active_nav="", flash_error="", flash_success="", flash_info=""
+    *, title, body, ctx=None, active_nav="", flash_error="", flash_success="", flash_info=""
 ):
     links = []
     user = None
@@ -35,19 +31,15 @@ def render_page(
         links.append(("/calendar", "Calendar"))
         user = dict(name=ctx.full_name, role=role_label(ctx.active_role_code),
                     admin=ctx.is_senior, csrf=ctx.csrf_token)
-    model = dict(title=title, links=links, user=user, csrf=ctx.csrf_token if ctx else None, body=body_html,
+    model = dict(title=title, links=links, user=user, csrf=ctx.csrf_token if ctx else None, body=body,
                  messages=[m for m in (flash_error, flash_info, flash_success) if m])
-    payload = json.dumps(model).replace("<", "\\u003c")
+    payload = json.dumps(model, default=str).replace("<", "\\u003c")
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{esc(title)} &middot; EIS</title><link rel="stylesheet" href="/static/portal.css">'
             f'</head><body><div id="portal"></div><noscript>Enable JavaScript to use the portal.</noscript>'
             f'<script type="application/json" id="page-data">{payload}</script>'
             f'<script defer src="/static/portal.js"></script></body></html>')
-
-
-def csrf(ctx):
-    return f'<input type="hidden" name="csrf_token" value="{esc(ctx.csrf_token)}">' if ctx else ""
 
 
 def field(label, name, kind="text", choices=None, value="", required=True):
@@ -59,7 +51,7 @@ def field(label, name, kind="text", choices=None, value="", required=True):
 
 
 def component(name, props):
-    return f'<portal-view data-view="{name}" data-props="{esc(json.dumps(props, default=str))}"></portal-view>'
+    return [dict(view=name, **props)]
 
 
 def form(req, path, fields, submit):
@@ -73,3 +65,7 @@ def panels(items, selected=""):
 
 def table(headers, rows):
     return component("table", dict(headers=headers, rows=[list(row) for row in rows]))
+
+
+def error_page(title, message):
+    return render_page(title=title, body=component("error", dict(title=title, message=message)))

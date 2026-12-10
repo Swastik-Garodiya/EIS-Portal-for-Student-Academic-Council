@@ -11,7 +11,7 @@ from council_portal.services.curriculum_service import (
 from council_portal.services.scheduling import require_candidate
 from council_portal.web.handlers_ops import page, require
 from council_portal.web.router import Response
-from council_portal.web.templates import esc, field, form, panels, table
+from council_portal.web.templates import component, error_page, field, form, panels, table
 
 BASE = "/council/curriculum"
 
@@ -27,28 +27,12 @@ def register_resource_home(router):
             WHERE a.academic_year=? AND (t.curator_person_id=? OR ?=1) ORDER BY a.deadline,c.chapter_title""",
             (req.config.academic_year, req.ctx.person_id, int(manager)),
         ).fetchall()
-        links = "".join(
-            f'<p><a href="{BASE}/tasks/{esc(r["chapter_task_id"])}">{esc(r["subject"])} · {esc(r["chapter_title"])}</a> · {esc(r["deadline"])} · {esc(r["status"])}</p>'
-            for r in tasks
-        )
+        links = component("tasks", dict(items=[dict(row) for row in tasks]))
         if not manager:
-            return page(
-                req, "Academic Resources", panels([("Assigned Tasks", links or "<p>No tasks assigned.</p>")])
-            )
-        assign = (
-            field("Grade", "grade", choices=ALL_GRADES)
-            + field("Subject", "subject", choices=[])
-            + field("Chapter", "chapter", choices=[])
-        )
-        assign += '<fieldset><legend>Subtopic / Concept</legend><label><input type="checkbox" data-all> Select All</label><div data-concepts></div></fieldset>'
-        assign += field("Content Curator", "curator", choices=[]) + field("Deadline", "deadline", "date")
-        upload = "<p>Import the file with the given mandatory columns:</p><p><strong>Grade　|　Subject　|　Chapter Title　|　Subtopic</strong></p>"
-        upload += form(
-            req,
-            BASE + "/preview",
-            '<label class="drop">Drop your file here<span class="file-button">Upload from Local Device</span><input type="file" name="file" accept=".xlsx,.xls,.csv" required></label>',
-            "Preview Import",
-        )
+            return page(req, "Academic Resources", panels([("Assigned Tasks", links)]))
+        assign = field("Grade", "grade", choices=ALL_GRADES) + field("Subject", "subject", choices=[]) + field("Chapter", "chapter", choices=[])
+        assign += component("concepts", {}) + field("Content Curator", "curator", choices=[]) + field("Deadline", "deadline", "date")
+        upload = component("importHelp", {}) + form(req, BASE + "/preview", component("upload", {}), "Preview Import")
         history = []
         for r in req.conn.execute(
             """SELECT h.imported_at,p.full_name,h.summary_json FROM curriculum_import_runs h JOIN persons p ON p.person_id=h.imported_by_person_id ORDER BY h.imported_at DESC"""
@@ -76,7 +60,7 @@ def register_resource_home(router):
                 [
                     ("Assign Curator", form(req, BASE + "/assign", assign, "Assign Curator")),
                     ("Import Curriculum", upload),
-                    ("Curated Submissions", links or "<p>No submissions yet.</p>"),
+                    ("Curated Submissions", links),
                 ],
                 req.query_one("panel"),
             ),
@@ -130,7 +114,7 @@ def register_resource_home(router):
         try:
             rows = parse_file(*upload)
         except ValueError as exc:
-            return Response.html(esc(exc), status="400 Bad Request")
+            return Response.html(error_page("Import Curriculum", str(exc)), status="400 Bad Request")
         token = uuid4().hex
         req.conn.execute(
             "INSERT INTO curriculum_previews VALUES (?,?,?,?)",
@@ -140,7 +124,7 @@ def register_resource_home(router):
             req,
             "Import Curriculum",
             table(HEADERS, rows)
-            + form(req, BASE + "/import", f'<input type="hidden" name="token" value="{token}">', "Import"),
+            + form(req, BASE + "/import", component("hidden", dict(name="token", value=token)), "Import"),
         )
 
     @router.post(BASE + "/import")

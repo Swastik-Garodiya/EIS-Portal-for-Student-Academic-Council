@@ -12,6 +12,7 @@ from http import cookies
 from typing import Any, Callable
 from urllib.parse import parse_qs
 
+from council_portal.web.templates import error_page
 from council_portal.config import STATIC_DIR, PortalConfig
 from council_portal.db import DbConnection, get_connection
 from council_portal.services.auth_service import UserContext, resolve_user_context
@@ -282,7 +283,7 @@ class Router:
                     if (req.path == prefix or req.path.startswith(prefix + "/")) and not (
                         req.ctx.role_codes & roles
                     ):
-                        return Response.html("<h1>403 Forbidden</h1>", status="403 Forbidden")
+                        return Response.html(error_page("403 Forbidden", "Access restricted."), status="403 Forbidden")
 
             if check_csrf and req.ctx is not None:
                 token = ""
@@ -292,7 +293,7 @@ class Router:
                     token = req.form_one("csrf_token", "")
                 if token != req.ctx.csrf_token:
                     return Response.html(
-                        "<h1>403 Forbidden</h1><p>Invalid or missing CSRF token.</p>", status="403 Forbidden"
+                        error_page("403 Forbidden", "Invalid or missing CSRF token."), status="403 Forbidden"
                     )
 
             try:
@@ -301,27 +302,17 @@ class Router:
                 if req.headers.get("content-type", "").startswith("application/json"):
                     return Response.json({"error": str(exc)}, status="403 Forbidden")
                 return Response.html(
-                    f"<!doctype html><html><head><title>403 Forbidden</title><link rel='stylesheet' href='/static/styles.css'></head>"
-                    f"<body><main class='main-wrap'><div class='banner banner-danger'><h1>403 Forbidden</h1><p>{escape_html(str(exc))}</p>"
-                    f"<p><a href='/activity'>My Activity</a></p></div></main></body></html>",
+                    error_page("403 Forbidden", str(exc)),
                     status="403 Forbidden",
                 )
             except ValueError as exc:
                 if req.headers.get("content-type", "").startswith("application/json"):
                     return Response.json({"error": str(exc)}, status="400 Bad Request")
                 return Response.html(
-                    f"<!doctype html><html><head><title>400 Bad Request</title><link rel='stylesheet' href='/static/styles.css'></head>"
-                    f"<body><main class='main-wrap'><div class='banner banner-danger'><h1>Validation Error</h1><p>{escape_html(str(exc))}</p>"
-                    f"<p><a href='javascript:history.back()'>Go back and edit</a></p></div></main></body></html>",
+                    error_page("400 Bad Request", str(exc)),
                     status="400 Bad Request",
                 )
 
         return Response.html(
-            "<h1>404 Not Found</h1><p>Page not found.</p><p><a href='/'>Home</a></p>", status="404 Not Found"
+            error_page("404 Not Found", "Page not found."), status="404 Not Found"
         )
-
-
-def escape_html(text: Any) -> str:
-    import html
-
-    return html.escape(str(text if text is not None else ""), quote=True)

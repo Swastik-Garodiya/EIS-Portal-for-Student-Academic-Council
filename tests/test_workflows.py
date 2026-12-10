@@ -1,4 +1,3 @@
-from html import unescape
 import csv
 import io
 import json
@@ -209,13 +208,12 @@ class PortalWorkflow(unittest.TestCase):
                 path + "/preview", data=dict(csrf_token=csrf), files={"file": ("sample.csv", data)}
             )
 
-        self.assertEqual(preview(b"Book,Grade\n")[2], "Use the right columns.")
+        self.assertIn("Use the right columns.", preview(b"Book,Grade\n")[2])
         for _ in range(2):
             html = preview(b"grade, Subject ,chapter_name,subtopic\n7,Science,Life,Cells\n")[2]
             page_data = json.loads(re.search(r'id="page-data">(.*?)</script>', html)[1])
-            props = re.search(r'data-view="form" data-props="([^"]+)"', page_data["body"])[1]
-            fields = json.loads(unescape(props))["fields"]
-            key = re.search('name="token" value="([^"]+)', fields)[1]
+            form = next(view for view in page_data["body"] if view["view"] == "form")
+            key = next(field["value"] for field in form["fields"] if field["name"] == "token")
             self.assertEqual(admin.post(path + "/import", data=dict(csrf_token=csrf, token=key))[0], 303)
         self.assertEqual(
             self.conn.execute("SELECT count(*) AS n FROM curriculum_concepts").fetchone()["n"], 1
