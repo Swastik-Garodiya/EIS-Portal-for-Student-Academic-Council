@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 import json
 from urllib.parse import quote
 
@@ -84,21 +85,26 @@ def register_curriculum_routes(router: Router) -> None:
             (tid,),
         ).fetchall()
 
+        versions = defaultdict(list)
+        decisions = defaultdict(list)
+        if items:
+            for version in req.conn.execute(
+                """SELECT v.* FROM resource_item_versions v JOIN resource_items i ON i.item_id=v.item_id
+                   WHERE i.chapter_task_id=? ORDER BY v.item_id, v.version_num DESC""", (tid,),
+            ).fetchall():
+                versions[version["item_id"]].append(version)
+            for decision in req.conn.execute(
+                """SELECT d.*,p.full_name AS reviewer_name FROM resource_review_decisions d
+                   JOIN resource_items i ON i.item_id=d.item_id
+                   JOIN persons p ON p.person_id=d.reviewer_person_id
+                   WHERE i.chapter_task_id=? ORDER BY d.item_id,d.decision_id DESC""", (tid,),
+            ).fetchall():
+                decisions[decision["item_id"]].append(decision)
+
         cards = []
         for it in items:
-            vers = req.conn.execute(
-                "SELECT * FROM resource_item_versions WHERE item_id = ? ORDER BY version_num DESC",
-                (it["item_id"],),
-            ).fetchall()
-            decs = req.conn.execute(
-                """
-                SELECT d.*, p.full_name AS reviewer_name FROM resource_review_decisions d
-                JOIN persons p ON p.person_id = d.reviewer_person_id
-                WHERE d.item_id = ? ORDER BY d.decision_id DESC
-                """,
-                (it["item_id"],),
-            ).fetchall()
-
+            vers = versions[it["item_id"]]
+            decs = decisions[it["item_id"]]
             cids = json.loads(it["concept_ids_json"] or "[]")
             c_names = [concept_map.get(cid, cid) for cid in cids]
             latest_ver = vers[0] if vers else None
@@ -264,8 +270,9 @@ def register_curriculum_routes(router: Router) -> None:
     def remove_version(req):
         if not (req.ctx.is_senior or req.ctx.has_role("resource_sec")):
             raise PermissionError("Only resource reviewers may delete versions.")
-        delete_resource_version(req.conn, req.config, req.path_params["id"])
-        return Response.redirect("/council/curriculum")
+        task_id = delete_resource_version(req.conn, req.path_params["id"])
+        return Response.redirect(f"/council/curriculum/tasks/{quote(task_id)}?msg=Version+deleted."
+                                 if task_id else "/council/curriculum")
 
     @router.get("/council/files/{version_id}")
     def download_private_file(req: Request) -> Response:

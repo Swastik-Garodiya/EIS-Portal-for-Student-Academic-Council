@@ -8,22 +8,27 @@ export function Field({label, name, kind, choices, value, required}) {
     </select>}</label>;
 }
 
-export function DataTable({headers, rows}) {
+export function DataTable({headers, rows, render = value => value}) {
   return <div className="scroll"><table><thead><tr>
     {headers.map((header,i) => <th key={i}>{header}</th>)}
   </tr></thead><tbody>{rows.map((row,i) => <tr key={i}>
-    {row.map((cell,j) => <td key={j}>{cell}</td>)}
+    {row.map((cell,j) => <td key={j}>{render(cell)}</td>)}
   </tr>)}</tbody></table></div>;
 }
 
 export function Panels({items, selected, render}) {
   const [open, setOpen] = useState(selected);
-  return <><div className="actions">{items.map(([name]) =>
-    <button type="button" key={name} aria-expanded={name === open}
-      onClick={() => setOpen(open === name ? "" : name)}>{name}</button>
+  const [visited, setVisited] = useState(() => new Set([selected]));
+  function toggle(name) {
+    setOpen(current => current === name ? "" : name);
+    setVisited(previous => previous.has(name) ? previous : new Set(previous).add(name));
+  }
+  return <><div className="actions">{items.map(([name], i) =>
+    <button type="button" key={name} aria-expanded={name === open} aria-controls={"panel" + i}
+      onClick={() => toggle(name)}>{name}</button>
   )}</div>{items.map(([name, body], i) =>
-    <section key={name} className="card" id={"panel"+i} hidden={name !== open}>
-      <h2>{name}</h2>{render(body)}</section>
+    <section key={name} className="card" id={"panel" + i} hidden={name !== open}>
+      <h2>{name}</h2>{visited.has(name) && render(body)}</section>
   )}</>;
 }
 
@@ -31,10 +36,10 @@ export function Hidden({name, value}) {
   return <input type="hidden" name={name} value={value}/>;
 }
 
-export function PortalForm({children, path, token, submit, fields, method = "post", ...props}) {
+export function PortalForm({children, path, token, submit, fields, submitClass, method = "post", ...props}) {
   return <form action={path} method={method} encType={method === "post" ? "multipart/form-data" : undefined} {...props}>
     {token && <Hidden name="csrf_token" value={token}/>}
-    {children}<button type="submit">{submit}</button>
+    {children}<button type="submit" className={submitClass}>{submit}</button>
   </form>;
 }
 
@@ -88,14 +93,20 @@ export function DropFile() {
 function CalendarEvent({event, token}) {
   const dialog = React.useRef(null);
   return <>
-    <button type="button" className={"event " + event.cell} onClick={() => dialog.current.showModal()}>
+    <button type="button" className={["event", event.cell, event.status && "event-" + event.status.toLowerCase()].filter(Boolean).join(" ")} onClick={() => dialog.current.showModal()}>
+      {event.category && <small className="event-category">{event.category}</small>}
       {event.subject}<small>{event.member}</small>
+      {event.status && <small className="event-status">{event.status}</small>}
     </button>
     <dialog ref={dialog}>
       <h2>{event.title}</h2>
       <dl>{event.details.map(([label, value]) =>
         <React.Fragment key={label}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}</dl>
       {event.complete && <PortalForm path={event.complete} token={token} submit="Mark Session Complete"/>}
+      {event.edit && <a href={event.edit}>Edit Session</a>}
+      {event.cancel && <PortalForm path={event.cancel} token={token} submit="Cancel Session">
+        <Hidden name="version" value={event.version}/>
+      </PortalForm>}
       <PortalForm method="dialog" submit="Close"/>
     </dialog>
   </>;

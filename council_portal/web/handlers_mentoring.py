@@ -4,12 +4,14 @@ from council_portal.config import ALL_GRADES, DEFAULT_SECTIONS, DEFAULT_VENUES, 
 from council_portal.db import transaction, utc_now_iso
 from council_portal.domain import now_ist, normalize_attendee_names
 from council_portal.question_configs import MENTORING_FEEDBACK_QUESTIONS
-from council_portal.services.reporting_service import feedback_answers
+from council_portal.services.reporting_service import events, feedback_answers, mentoring_status
 from council_portal.services.scheduling import candidates, require_candidate
-from council_portal.services.mentoring_service import _check_meeting_conflicts, mark_meeting_done
+from council_portal.services.mentoring_service import (
+    _check_meeting_conflicts, change_meeting, find_meeting, lock_schedule, mark_meeting_done,
+)
 from council_portal.services.mail_service import enqueue_mail_events
 from council_portal.services.auth_service import record_activity
-from council_portal.web.templates import assignment, element, field, form, panels, table
+from council_portal.web.templates import assignment, component, element, field, form, panels, table
 from council_portal.web.handlers_ops import page, require, week_grid
 from council_portal.web.router import Response
 
@@ -157,8 +159,48 @@ def register_mentoring_routes(router):
             parts.append(("Schedule Session", schedule_form(
                 req, BASE + "/schedule", "mentor", ALL_GRADES, "Schedule Session", requests=submitted,
             )))
-        body = panels(parts) + element("h2", "Weekly Timetable") + week_grid(req, "student_support")
+            sessions = [
+                dict(id=e["id"], day=e["day"], slot=e["slot"], venue=e["venue"], grade=e["grade"],
+                     sections=", ".join(json.loads(e["sections_json"])), subject=e["subject"],
+                     mentor=e["full_name"], status=mentoring_status(e["status"]), version=e["version"])
+                for e in events(req, "student_support")
+            ]
+            parts.append(("Scheduled Sessions", component("sessions", dict(
+                sessions=sessions, token=req.ctx.csrf_token,
+            ))))
+        selected = "Scheduled Sessions" if req.query_one("panel") == "sessions" and manager else ""
+        body = panels(parts, selected) + element("h2", "Weekly Timetable") + week_grid(req, "student_support")
         return page(req, "Student Support", body)
+
+    @router.get(BASE + "/sessions/{id}/edit")
+    def edit_session(req):
+        require(req, "student_support_sec")
+        meeting = find_meeting(req.conn, req.config.academic_year, req.path_params["id"])
+        if mentoring_status(meeting["status"]) != "Pending":
+            raise ValueError("Only pending sessions can be edited.")
+        initial = {key: meeting[key] for key in ("grade", "venue", "slot", "subject", "chapter", "topic", "version")}
+        initial.update(date=meeting["meeting_date"], mentor=meeting["assigned_mentor_id"],
+                       section=next(iter(json.loads(meeting["sections_json"])), "A"),
+                       attendees=", ".join(json.loads(meeting["attendee_names_json"])))
+        return page(req, "Edit Session", schedule_form(
+            req, req.path, "mentor", ALL_GRADES, "Save Session", initial=initial, shared=meeting["series_size"] != 1,
+        ) + element("a", "Back to Scheduled Sessions", href=BASE + "?panel=sessions"))
+
+    @router.post(BASE + "/sessions/{id}/edit")
+    def update_session(req):
+        require(req, "student_support_sec")
+        fields = {name: req.form_one(name) for name in (
+            "grade", "venue", "section", "slot", "date", "subject", "chapter", "topic", "mentor", "attendees",
+        )}
+        change_meeting(req.conn, req.config, req.ctx, req.path_params["id"],
+                       version=int(req.form_one("version")), fields=fields)
+        return Response.redirect(BASE + "?panel=sessions")
+
+    @router.post(BASE + "/sessions/{id}/cancel")
+    def cancel_session(req):
+        require(req, "student_support_sec")
+        change_meeting(req.conn, req.config, req.ctx, req.path_params["id"], version=int(req.form_one("version")))
+        return Response.redirect(BASE + "?panel=sessions")
 
     @router.post(BASE + "/feedback/{id}")
     def feedback(req):
@@ -185,8 +227,7 @@ def register_mentoring_routes(router):
         series, meeting = uuid4().hex, uuid4().hex
         names = normalize_attendee_names(f("attendees"))
         with transaction(req.conn):
-            if req.conn.dialect == "postgres":
-                req.conn.execute("SELECT pg_advisory_xact_lock(19484219)")
+            lock_schedule(req.conn)
             grade = require_candidate(req, "mentor")
             if (
                 f("venue") not in DEFAULT_VENUES
@@ -231,6 +272,11 @@ def register_mentoring_routes(router):
                 )
                 if not changed.rowcount:
                     raise ValueError("Choose an open request for this grade.")
+                req.conn.execute(
+                    """DELETE FROM mentoring_series_requests WHERE request_id=?
+                       AND series_id IN (SELECT series_id FROM mentoring_series WHERE status='cancelled')""",
+                    (f("request_id"),),
+                )
                 req.conn.execute(
                     "INSERT INTO mentoring_series_requests VALUES (?,?,?,?)",
                     (series, f("request_id"), now, req.ctx.person_id),

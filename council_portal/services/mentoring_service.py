@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import json
-from council_portal.config import PortalConfig
+from council_portal.config import ALL_GRADES, DEFAULT_SECTIONS, DEFAULT_VENUES, PortalConfig
 from council_portal.db import DbConnection, transaction, utc_now_iso
 import uuid
 from typing import Any
 
 from council_portal.domain import (
+    normalize_attendee_names,
     validate_date_iso,
     validate_school_day,
     validate_slot,
 )
-from council_portal.services.auth_service import UserContext, record_activity, record_audit
+from council_portal.services.auth_service import UserContext, record_activity, record_audit, update_activity_state
 from council_portal.services.mail_service import enqueue_mail_events
+from council_portal.services.scheduling import candidates
 
 
 class ConflictError(ValueError):
@@ -165,6 +167,89 @@ def _refresh_series_completion_state(conn: DbConnection, series_id: str, now: st
     )
 
 
+def lock_schedule(conn):
+    if conn.dialect == "postgres":
+        conn.execute("SELECT pg_advisory_xact_lock(19484219)")
+
+
+def find_meeting(conn, year, meeting_id):
+    row = conn.execute(
+        """
+        SELECT m.*,s.grade,s.sections_json,s.subject,s.chapter,s.topic,s.attendee_names_json,
+               (SELECT count(*) FROM mentoring_meetings other WHERE other.series_id=s.series_id) AS series_size
+        FROM mentoring_meetings m JOIN mentoring_series s ON s.series_id=m.series_id
+        WHERE m.meeting_id=? AND s.academic_year=?
+        """, (meeting_id, year),
+    ).fetchone()
+    if not row:
+        raise ValueError("Session not found in this academic year.")
+    return row
+
+
+def change_meeting(conn, config, ctx, meeting_id, *, version, fields=None):
+    if not (ctx.is_senior or ctx.has_role("student_support_sec")):
+        raise PermissionError("Only Student Support managers may change sessions.")
+    now = utc_now_iso()
+    with transaction(conn):
+        lock_schedule(conn)
+        meeting = find_meeting(conn, config.academic_year, meeting_id)
+        if meeting["status"] not in {"scheduled", "clash_reported"} or meeting["version"] != version:
+            raise ValueError("This session changed. Reopen the schedule and try again.")
+        previous = {key: meeting[key] for key in ("status", "meeting_date", "slot", "venue", "assigned_mentor_id")}
+        if fields is None:
+            updated = {**previous, "status": "cancelled"}
+        else:
+            shared = meeting["series_size"] != 1
+            grade = int(meeting["grade"] if shared else fields["grade"])
+            section = "" if shared else fields["section"]
+            details = {key: fields[key].strip() for key in ("subject", "chapter", "topic")}
+            if fields["venue"] not in DEFAULT_VENUES or (
+                not shared and (grade not in ALL_GRADES or section not in DEFAULT_SECTIONS or not all(details.values()))
+            ):
+                raise ValueError("Complete the session details.")
+            if fields["mentor"] not in {
+                r["person_id"] for r in candidates(conn, config.academic_year, "mentor", grade, fields["date"])
+            }:
+                raise ValueError("Choose an eligible mentor for this grade.")
+            updated = dict(status="scheduled", meeting_date=fields["date"], slot=fields["slot"],
+                           venue=fields["venue"], assigned_mentor_id=fields["mentor"])
+            _check_meeting_conflicts(conn, assigned_mentor_id=fields["mentor"], meetings=[updated],
+                                     exclude_meeting_id=meeting_id)
+            if not shared:
+                names = normalize_attendee_names(fields["attendees"])
+                previous.update({key: meeting[key] for key in details})
+                previous.update(grade=meeting["grade"], sections_json=meeting["sections_json"],
+                                attendee_names_json=meeting["attendee_names_json"])
+                updated.update(details, grade=grade, sections_json=json.dumps([section]),
+                               attendee_names_json=json.dumps(names))
+                conn.execute(
+                    """UPDATE mentoring_series SET grade=?,sections_json=?,subject=?,chapter=?,topic=?,
+                       assigned_mentor_id=?,planned_headcount=?,attendee_names_json=?,updated_at=? WHERE series_id=?""",
+                    (grade, updated["sections_json"], details["subject"], details["chapter"], details["topic"],
+                     fields["mentor"], len(names), updated["attendee_names_json"], now, meeting["series_id"]),
+                )
+        conn.execute(
+            """UPDATE mentoring_meetings SET status=?,meeting_date=?,slot=?,venue=?,assigned_mentor_id=?,
+               clash_reason='',clash_reported_by='',updated_at=?,version=version+1 WHERE meeting_id=?""",
+            (*[updated[key] for key in ("status", "meeting_date", "slot", "venue", "assigned_mentor_id")],
+             now, meeting_id),
+        )
+        conn.execute(
+            """INSERT INTO mentoring_meeting_changes
+               (meeting_id,changed_at,changed_by_person_id,change_type,old_values_json,new_values_json)
+               VALUES (?,?,?,?,?,?)""",
+            (meeting_id, now, ctx.person_id, "cancelled" if fields is None else "edited",
+             json.dumps(previous), json.dumps(updated)),
+        )
+        _refresh_series_completion_state(conn, meeting["series_id"], now)
+        update_activity_state(conn, entity_type="assignment", entity_id=meeting_id,
+                              current_state="Cancelled" if fields is None else "Rescheduled")
+        if fields is not None and fields["mentor"] != meeting["assigned_mentor_id"]:
+            record_activity(conn, person_id=fields["mentor"], action_label="Mentoring session",
+                            entity_type="assignment", entity_id=meeting_id,
+                            link_url="/council/mentoring", current_state="Scheduled")
+
+
 def mark_meeting_done(
     conn: DbConnection,
     config: PortalConfig,
@@ -175,28 +260,18 @@ def mark_meeting_done(
         raise PermissionError(
             "Only the responsible Student Support secretary (or admins) can mark a mentoring session Done."
         )
-    mtg = conn.execute(
-        """
-        SELECT m.*, s.grade, s.sections_json, s.subject, s.topic
-        FROM mentoring_meetings m
-        JOIN mentoring_series s ON s.series_id = m.series_id
-        WHERE m.meeting_id = ?
-        """,
-        (meeting_id,),
-    ).fetchone()
-    if not mtg:
-        raise ValueError("Meeting not found.")
-    if mtg["status"] == "cancelled":
-        raise ValueError("Cancelled meetings cannot be marked Done.")
-    if mtg["status"] == "done":
-        return []
-
     now = utc_now_iso()
-    sections = json.loads(mtg["sections_json"] or "[]") or ["All"]
     feedback_task_ids: list[str] = []
     rep_ids: list[str] = []
 
     with transaction(conn):
+        lock_schedule(conn)
+        mtg = find_meeting(conn, config.academic_year, meeting_id)
+        if mtg["status"] == "cancelled":
+            raise ValueError("Cancelled meetings cannot be marked Done.")
+        if mtg["status"] == "done":
+            return []
+        sections = json.loads(mtg["sections_json"] or "[]") or ["All"]
         conn.execute(
             """
             UPDATE mentoring_meetings

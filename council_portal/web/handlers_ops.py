@@ -4,9 +4,10 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from council_portal.config import ALL_GRADES, DEFAULT_SECTIONS, ROLE_DEFINITIONS, TIMETABLE_SLOTS
+from council_portal.db import utc_now_iso
 from council_portal.domain import now_ist, validate_date_iso, week_monday
-from council_portal.services.members import save_member
-from council_portal.services.reporting_service import CELLS, events, review
+from council_portal.services.members import deactivate_member, save_member
+from council_portal.services.reporting_service import CELLS, events, mentoring_status, review
 from council_portal.web.templates import component, element, field, form, hidden, panels, render_page, role_label, table
 from council_portal.web.router import Response
 
@@ -43,8 +44,15 @@ def week_grid(req, only=""):
         if selected and selected != cell:
             continue
         for e in events(req, cell, days[0].isoformat(), days[-1].isoformat()):
-            if e["status"] == "cancelled":
+            if e["status"] == "cancelled" and cell != "student_support":
                 continue
+            status = mentoring_status(e["status"]) if cell == "student_support" else None
+            can_manage = status == "Pending" and (req.ctx.is_senior or req.ctx.has_role("student_support_sec"))
+            category = {
+                "student_support": "Support Cell",
+                "academic_resources": "Content Curator",
+                "research_and_insights": "Academic Analyst",
+            }[cell] if not selected else None
             details = [
                 ("Member Name", "full_name"),
                 ("SR Number", "sr_number"),
@@ -59,16 +67,14 @@ def week_grid(req, only=""):
                 ("Topic", "topic"),
                 ("Status", "status"),
             ]
-            complete = None
-            if (
-                cell == "student_support"
-                and e["status"] == "scheduled"
-                and (req.ctx.is_senior or req.ctx.has_role("student_support_sec"))
-            ):
-                complete = "/council/mentoring/done/" + e["id"]
             grouped.setdefault(e["day"], {}).setdefault(e["slot"], []).append(dict(
-                id=e["id"], cell=cell, title=name, subject=e["subject"], member=e["full_name"],
-                details=[(label, e[key]) for label, key in details if e[key]], complete=complete,
+                id=e["id"], cell=cell, title=name, category=category, status=status, version=e.get("version"),
+                subject=e["subject"], member=e["full_name"],
+                details=[(label, status if key == "status" and status else e[key])
+                         for label, key in details if e[key]],
+                complete="/council/mentoring/done/" + e["id"] if can_manage else None,
+                edit="/council/mentoring/sessions/" + e["id"] + "/edit" if can_manage else None,
+                cancel="/council/mentoring/sessions/" + e["id"] + "/cancel" if can_manage else None,
             ))
     return component("calendar", dict(
         navigation=navigation, filters=filters, token=req.ctx.csrf_token, events=grouped,
@@ -121,9 +127,11 @@ def register_ops_routes(router):
         rows = [
             dict(r)
             for r in req.conn.execute(
-                """SELECT p.person_id,p.full_name,p.email,p.sr_number,r.assignment_id,r.grade,r.section,r.role_code
-                 FROM persons p JOIN role_assignments r ON r.person_id=p.person_id WHERE r.academic_year=? AND r.is_active=1 ORDER BY p.full_name""",
-                (req.config.academic_year,),
+                """SELECT p.person_id,p.full_name,p.email,p.sr_number,r.assignment_id,r.grade,r.section,r.role_code,
+                 EXISTS (SELECT 1 FROM sessions s WHERE s.person_id=p.person_id AND s.expires_at>=?) AS signed_in
+                 FROM persons p JOIN role_assignments r ON r.person_id=p.person_id
+                 WHERE r.academic_year=? AND r.is_active=1 AND p.is_active=1 ORDER BY p.full_name,r.assignment_id""",
+                (utc_now_iso(), req.config.academic_year),
             ).fetchall()
         ]
 
@@ -156,21 +164,27 @@ def register_ops_routes(router):
                 inputs += [hidden(k, v[k]) for k in ("person_id", "assignment_id")]
             return form(req, "/members", inputs, "Update Member" if row else "Add Member")
 
-        query = req.query_one("q").strip()
-        update = component("form", dict(
-            method="get", fields=field("Search by SR Number, User ID, Full Name or Post", "q", value=query),
-            submit="Search",
-        ))
-        for r in rows:
-            if (
-                query
-                and query.lower()
-                in " ".join((r["sr_number"], r["email"], r["full_name"], role_label(r["role_code"]))).lower()
-            ):
-                update += element("p", element("a", f"{r['full_name']} · {role_label(r['role_code'])}",
-                                               href=f"?member={r['assignment_id']}"))
-            if r["assignment_id"] == req.query_one("member"):
-                update += member_form(r)
+        mode = req.query_one("panel")
+        chosen = next((r for r in rows if r["assignment_id"] == req.query_one("member")), None)
+        directory_rows = [
+            dict(id=r["assignment_id"], name=r["full_name"], sr=r["sr_number"], email=r["email"],
+                 role=role_label(r["role_code"]), grade=r["grade"], section=r["section"],
+                 active=bool(r["signed_in"]), person=r["person_id"])
+            for r in rows
+        ]
+        update = component("memberSearch", dict(members=directory_rows, mode="update",
+                                                query=req.query_one("q")))
+        delete = component("memberSearch", dict(members=directory_rows, mode="delete", query=""))
+        if chosen:
+            if mode == "delete":
+                member = next(r for r in directory_rows if r["id"] == chosen["assignment_id"])
+                delete += component("memberDelete", dict(
+                    member=member, canDelete=member["person"] != req.ctx.person_id,
+                    token=req.ctx.csrf_token,
+                    roles=[r["role"] for r in directory_rows if r["person"] == member["person"]],
+                ))
+            else:
+                update += member_form(chosen)
         groups = {
             k: []
             for k in (
@@ -190,20 +204,26 @@ def register_ops_routes(router):
             }.get(r["role_code"], "Core Team")
             groups[name].append(
                 [r[k] for k in ("sr_number", "full_name", "grade", "section", "email")]
-                + [role_label(r["role_code"])]
+                + [role_label(r["role_code"]), component("memberStatus", dict(active=bool(r["signed_in"])))]
             )
         directory = element("h3", "Academic Council") + [
-            element("h3", name) + table(["SR Number", "Name", "Class", "Section", "User ID", "Post"], values)
+            element("h3", name) + table(["SR Number", "Name", "Class", "Section", "User ID", "Post", "Status"], values)
             for name, values in groups.items()
         ]
-        return page(
-            req,
-            "Council Members",
-            panels(
-                [("Add Member", member_form()), ("Update Member", update), ("Existing Members", directory)],
-                "Update Member" if query or req.query_one("member") else "",
-            ),
-        )
+        selected = {"delete": "Delete Member", "update": "Update Member"}.get(mode, "")
+        if not selected and (req.query_one("q") or chosen):
+            selected = "Update Member"
+        notice = element("p", "Member removed from the council portal.", role="status") if req.query_one("deleted") else []
+        return page(req, "Council Members", notice + panels([
+            ("Add Member", member_form()), ("Update Member", update),
+            ("Existing Members", directory), ("Delete Member", delete),
+        ], selected))
+
+    @router.post("/members/{id}/delete")
+    def remove_member(req):
+        require(req)
+        deactivate_member(req.conn, req.config, req.ctx, req.path_params["id"])
+        return Response.redirect("/members?panel=delete&deleted=1")
 
     @router.post("/members")
     def write_member(req):

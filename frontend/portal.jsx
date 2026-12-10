@@ -1,6 +1,8 @@
 import React from "react";
 import {createRoot} from "react-dom/client";
 import {Assignment} from "./assignment";
+import {MemberSearch, MemberDelete, MemberStatus} from "./members";
+import {SessionList} from "./sessions";
 import {ChapterTask} from "./chapter";
 import {Calendar, DataTable, DropFile, Field, Panels, PasswordForm, PortalForm} from "./views";
 
@@ -9,12 +11,19 @@ function Logo() {
 }
 
 function Header({user, links, title}) {
-  return <header><Logo/><nav>{links.map(([path, name]) =>
-    <a key={path} href={path} className={name === title ? "current" : ""}>{name}</a>
-  )}</nav><aside>{user.admin && <span className="badge">Admin Console</span>}
-    <strong>{user.name}</strong>{user.role}
-    <PortalForm path="/logout" token={user.csrf} submit="Sign Out"/>
-  </aside></header>;
+  return <header className="portal-header">
+    <div className="header-top">
+      <div className="header-brand"><Logo/>{user.admin && <span className="badge">Admin Console</span>}</div>
+      <aside className="header-account">
+        <div><strong>{user.name}</strong><span>{user.role}</span></div>
+        <PortalForm path="/logout" token={user.csrf} submit="Sign Out"/>
+      </aside>
+    </div>
+    <nav aria-label="Portal navigation">{links.map(([path, name]) =>
+      <a key={path} href={path} aria-current={name === title ? "page" : undefined}
+        className={name === title ? "current" : ""}>{name}</a>
+    )}</nav>
+  </header>;
 }
 
 function render(model) {
@@ -30,12 +39,16 @@ function render(model) {
         : React.createElement(tag, attributes);
     }
     case "field": return <Field {...props}/>;
-    case "table": return <DataTable {...props}/>;
+    case "table": return <DataTable {...props} render={render}/>;
     case "panels": return <Panels {...props} render={render}/>;
     case "form": return <PortalForm {...props}>{render(props.fields)}</PortalForm>;
     case "passwordForm": return <PasswordForm {...props}/>;
     case "assignment": return <Assignment {...props}/>;
     case "dropFile": return <DropFile/>;
+    case "memberSearch": return <MemberSearch {...props}/>;
+    case "memberDelete": return <MemberDelete {...props}/>;
+    case "memberStatus": return <MemberStatus {...props}/>;
+    case "sessions": return <SessionList {...props}/>;
     case "calendar": return <Calendar {...props}/>;
     case "error": return <section className="card banner-danger">
       <h1>{props.title}</h1>{props.message && <p role="alert">{props.message}</p>}

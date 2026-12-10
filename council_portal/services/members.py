@@ -1,9 +1,10 @@
 import re
 from uuid import uuid4
 
-from council_portal.config import ALL_GRADES, DEFAULT_SECTIONS, ROLE_DEFINITIONS
+from council_portal.config import ALL_GRADES, DEFAULT_SECTIONS, ROLE_DEFINITIONS, SENIOR_ROLES
 from council_portal.db import transaction, utc_now_iso
 from council_portal.security import hash_password
+from council_portal.services.auth_service import load_person_with_roles, record_audit
 
 
 def save_member(
@@ -33,7 +34,7 @@ def save_member(
             raise ValueError("This User ID or SR Number is already registered.")
         if person_id:
             old = conn.execute(
-                "SELECT role_code FROM role_assignments WHERE assignment_id=? AND person_id=? AND academic_year=?",
+                "SELECT role_code FROM role_assignments WHERE assignment_id=? AND person_id=? AND academic_year=? AND is_active=1",
                 (assignment_id, person_id, config.academic_year),
             ).fetchone()
             if not old:
@@ -74,3 +75,27 @@ def save_member(
                 ),
             )
     return person_id
+
+
+def deactivate_member(conn, config, actor, person_id):
+    if person_id == actor.person_id:
+        raise ValueError("Another council admin must remove your account.")
+    now = utc_now_iso()
+    with transaction(conn):
+        if conn.dialect == "postgres":
+            conn.execute("LOCK TABLE persons IN SHARE ROW EXCLUSIVE MODE")
+        current_actor = load_person_with_roles(conn, actor.person_id, config.academic_year)
+        if not current_actor or not current_actor["is_active"] or not (
+            SENIOR_ROLES & {r["role_code"] for r in current_actor["roles"]}
+        ):
+            raise PermissionError("Only a council admin may remove a member.")
+        member = load_person_with_roles(conn, person_id, config.academic_year)
+        if not member or not member["is_active"] or not member["roles"]:
+            raise ValueError("Member is no longer on the council.")
+        conn.execute("UPDATE persons SET is_active=0,updated_at=? WHERE person_id=?", (now, person_id))
+        conn.execute("UPDATE role_assignments SET is_active=0,updated_at=? WHERE person_id=? AND is_active=1",
+                     (now, person_id))
+        conn.execute("DELETE FROM sessions WHERE person_id=?", (person_id,))
+        conn.execute("DELETE FROM password_reset_otps WHERE user_id=?", (person_id,))
+        record_audit(conn, actor_person_id=actor.person_id, action="member_removed", entity_type="person",
+                     entity_id=person_id, effective_owner_person_id=person_id)

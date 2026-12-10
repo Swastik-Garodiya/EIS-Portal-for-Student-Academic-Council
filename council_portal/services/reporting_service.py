@@ -61,6 +61,10 @@ def feedback_answers(row):
     return {label: row[key] for key, label in labels.items() if row[key] is not None and row[key] != ""}
 
 
+def mentoring_status(status):
+    return {"scheduled": "Pending", "clash_reported": "Pending", "cancelled": "Cancelled", "done": "Completed"}[status]
+
+
 def events(req, cell, start="", end=""):
     _, role, secretary = CELLS[cell]
     if not req.ctx.is_senior and not req.ctx.has_role(secretary, role):
@@ -68,7 +72,7 @@ def events(req, cell, start="", end=""):
     if cell == "student_support":
         source = """mentoring_meetings m JOIN mentoring_series a ON a.series_id=m.series_id"""
         projection = """m.meeting_date AS day,m.slot,m.venue,a.chapter,a.topic,m.status,m.meeting_id AS id,
-                        a.attendee_names_json AS attendees,a.planned_headcount AS total"""
+                        a.attendee_names_json AS attendees,a.planned_headcount AS total, m.version, a.sections_json"""
         owner, day = "m.assigned_mentor_id", "m.meeting_date"
     elif cell == "research_and_insights":
         source = "observation_visits a"

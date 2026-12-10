@@ -1,6 +1,7 @@
 import json
 from datetime import datetime
 from uuid import uuid4
+from urllib.parse import quote
 from council_portal.config import ALL_GRADES, IST
 from council_portal.db import utc_now_iso
 from council_portal.services.catalog import HEADERS, commit_preview, parse_file
@@ -149,5 +150,5 @@ def register_resource_home(router):
     @router.post(BASE + "/items/{id}/delete")
     def delete(req):
         require(req, "resource_sec")
-        delete_resource_item_completely(req.conn, req.config, req.path_params["id"])
-        return Response.redirect(BASE)
+        task_id = delete_resource_item_completely(req.conn, req.path_params["id"])
+        return Response.redirect(f"{BASE}/tasks/{quote(task_id)}?msg=Resource+deleted." if task_id else BASE)

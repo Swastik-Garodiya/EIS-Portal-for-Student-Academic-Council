@@ -650,7 +650,7 @@ def review_resource_item(
             ],
         )
         if decision == "declined":
-            _remove_item_files(conn, config, item_id)
+            _remove_item_files(conn, item_id)
     if decision == "declined":
         storage.flush_deletions(conn, config)
 
@@ -813,11 +813,11 @@ def withdraw_item_approval(
             changed_fields={"reason": reason.strip()},
             summary=f"Withdrew approval on {item['title']}: {reason.strip()}",
         )
-        _remove_item_files(conn, config, item_id)
+        _remove_item_files(conn, item_id)
     storage.flush_deletions(conn, config)
 
 
-def _remove_item_files(conn, config, item_id):
+def _remove_item_files(conn, item_id):
     rows = conn.execute(
         "SELECT stored_file_path FROM resource_item_versions WHERE item_id = ? AND stored_file_path <> ''",
         (item_id,),
@@ -829,22 +829,26 @@ def _remove_item_files(conn, config, item_id):
     )
 
 
-def delete_resource_item_completely(conn, config, item_id):
+def delete_resource_item_completely(conn, item_id):
     with transaction(conn):
         storage.storage_lock(conn)
-        _remove_item_files(conn, config, item_id)
+        item = conn.execute("SELECT chapter_task_id FROM resource_items WHERE item_id=?", (item_id,)).fetchone()
+        if not item:
+            return None
+        _remove_item_files(conn, item_id)
         conn.execute("DELETE FROM resource_review_decisions WHERE item_id = ?", (item_id,))
         conn.execute("DELETE FROM resource_item_versions WHERE item_id = ?", (item_id,))
         conn.execute("DELETE FROM resource_items WHERE item_id = ?", (item_id,))
 
-    storage.flush_deletions(conn, config)
+    return item["chapter_task_id"]
 
 
-def delete_resource_version(conn, config, version_id):
+def delete_resource_version(conn, version_id):
     with transaction(conn):
         storage.storage_lock(conn)
         ver = conn.execute(
-            "SELECT * FROM resource_item_versions WHERE version_id = ?", (version_id,)
+            """SELECT v.*,i.chapter_task_id FROM resource_item_versions v
+               JOIN resource_items i ON i.item_id=v.item_id WHERE v.version_id=?""", (version_id,)
         ).fetchone()
         if not ver:
             return
@@ -885,7 +889,7 @@ def delete_resource_version(conn, config, version_id):
                 ),
             )
 
-    storage.flush_deletions(conn, config)
+    return ver["chapter_task_id"]
 
 
 def can_access_resource_version(

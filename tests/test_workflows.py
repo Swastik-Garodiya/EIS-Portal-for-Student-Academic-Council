@@ -238,6 +238,46 @@ class PortalWorkflow(unittest.TestCase):
             "/change-password",
         )
 
+    def test_session_edit_cancel_and_reschedule_request(self):
+        _, admin, token = self.member("general_sec")
+        mentor_id, mentor, mentor_token = self.member("mentor", 9)
+        _, rep, rep_token = self.member("class_rep", 8)
+        base = "/council/mentoring"
+        details = dict(grade=8, section="A", subject="Math", topic="Integers",
+                       details="Practice", attendees="Asha")
+        self.assertEqual(rep.post(base + "/request", data=dict(details, csrf_token=rep_token))[0], 303)
+        request_id = self.conn.execute("SELECT request_id FROM mentoring_requests").fetchone()["request_id"]
+        schedule = dict(details, csrf_token=token, date="2030-04-01", slot="Assembly",
+                        venue="Innovation Lab", chapter="Numbers", mentor=mentor_id, request_id=request_id)
+        self.assertEqual(admin.post(base + "/schedule", data=schedule)[0], 303)
+        meeting = self.conn.execute("SELECT meeting_id,version FROM mentoring_meetings").fetchone()
+        actions = base + "/sessions/" + meeting["meeting_id"]
+        old = dict(version=meeting["version"], csrf_token=token)
+        self.assertEqual(mentor.post(actions + "/cancel", data=dict(old, csrf_token=mentor_token))[0], 403)
+        self.assertEqual(admin.post(actions + "/edit", data=dict(schedule, version=old["version"], topic="Revised integers"))[0], 303)
+        self.assertEqual(admin.post(actions + "/cancel", data=old)[0], 400)
+        self.assertEqual(admin.post(actions + "/cancel", data=dict(old, version=old["version"] + 1))[0], 303)
+        week = admin.get("/calendar?week=2030-04-01")[2]
+        self.assertIn('"status": "Cancelled"', week)
+        self.assertIn('"category": "Support Cell"', week)
+        self.assertEqual(admin.post(base + "/schedule", data=schedule)[0], 303)
+        statuses = self.conn.execute("SELECT status FROM mentoring_meetings ORDER BY status").fetchall()
+        self.assertEqual([row["status"] for row in statuses], ["cancelled", "scheduled"])
+
+    def test_removing_member_revokes_portal_access(self):
+        admin_id, admin, token = self.member("general_sec")
+        member_id, member, member_token = self.member("mentor")
+        path = "/members/" + member_id + "/delete"
+        self.assertEqual(member.post(path, data=dict(csrf_token=member_token))[0], 403)
+        self.assertEqual(admin.post(path, data={})[0], 403)
+        self.assertEqual(admin.post("/members/" + admin_id + "/delete", data=dict(csrf_token=token))[0], 400)
+        self.assertEqual(admin.post(path, data=dict(csrf_token=token))[0], 303)
+        self.assertEqual(member.get("/activity")[1]["location"], "/login")
+        self.assertEqual(member.post("/login", data=dict(user_id="mentor1@gmail.com", password="Updated123"))[0], 400)
+        self.assertNotIn("mentor1@gmail.com", admin.get("/members")[2])
+        person = self.conn.execute("SELECT is_active FROM persons WHERE person_id=?", (member_id,)).fetchone()
+        self.assertEqual(person["is_active"], 0)
+
     def test_preview_assignment_resources_and_export(self):
         _, admin, csrf = self.member("resource_sec")
         _, senior, _ = self.member("academic_head")
@@ -326,3 +366,19 @@ class PortalWorkflow(unittest.TestCase):
             self.assertNotIn("err=", result[1]["location"])
             delete.assert_called_once_with(self.cfg, [uploaded["stored_file_path"]])
         self.assertNotIn(uploaded["external_url"], senior.get("/review/academic_resources.csv")[2])
+        with patch("council_portal.services.storage.upload"):
+            curator.post(
+                target + "/draft",
+                data=dict(csrf_token=token, title="Second Worksheet", concept_ids=data["concept_id"]),
+                files={"resource_file": ("second.pdf", b"%PDF-1.4 example")},
+            )
+        item = self.conn.execute(
+            "SELECT item_id,stored_file_path FROM resource_item_versions WHERE original_filename='second.pdf'"
+        ).fetchone()
+        with patch("council_portal.services.storage.delete_supabase_storage_objects") as delete:
+            status, headers, _ = admin.post(path + "/items/" + item["item_id"] + "/delete", data={"csrf_token": csrf})
+            self.assertEqual(status, 303)
+            self.assertTrue(headers["location"].startswith(target + "?"))
+            delete.assert_not_called()
+        queued = self.conn.execute("SELECT object_ref FROM pending_storage_deletions").fetchone()
+        self.assertEqual(queued["object_ref"], item["stored_file_path"])
