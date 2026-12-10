@@ -1,6 +1,8 @@
 import json
+from functools import cache
+from hashlib import sha256
 from html import escape
-from council_portal.config import ROLE_DEFINITIONS
+from council_portal.config import ROLE_DEFINITIONS, STATIC_DIR
 
 CELLS = {
     "/council/mentoring": ("Student Support", {"mentor", "class_rep", "grade_rep", "student_support_sec"}),
@@ -15,6 +17,12 @@ def esc(value):
 
 def role_label(code):
     return ROLE_DEFINITIONS.get(code, {}).get("label", code)
+
+
+@cache
+def static_url(filename):
+    version = sha256((STATIC_DIR / filename).read_bytes()).hexdigest()[:12]
+    return f"/static/{filename}?v={version}"
 
 
 def render_page(
@@ -36,11 +44,11 @@ def render_page(
     payload = json.dumps(model, default=str).replace("<", "\\u003c")
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{esc(title)} &middot; EIS</title><link rel="stylesheet" href="/static/portal.css">'
+            f'<title>{esc(title)} &middot; EIS</title><link rel="stylesheet" href="{static_url("portal.css")}">'
             f'<link rel="icon" type="image/png" href="/static/school-logo.png">'
             f'</head><body><div id="portal"></div><noscript>Enable JavaScript to use the portal.</noscript>'
             f'<script type="application/json" id="page-data">{payload}</script>'
-            f'<script defer src="/static/portal.js"></script></body></html>')
+            f'<script defer src="{static_url("portal-react.js")}"></script></body></html>')
 
 
 def element(tag, *children, **props):

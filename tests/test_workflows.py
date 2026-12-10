@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from council_portal.db import get_connection
+from council_portal.security import verify_password
 from council_portal.services.members import save_member
 from tests.test_helpers import WSGIClient, make_test_env
 
@@ -45,6 +46,47 @@ class PortalWorkflow(unittest.TestCase):
             "/activity",
         )
         return pid, client, csrf
+
+    def test_first_login_rejects_mismatch_and_only_stores_password_hashes(self):
+        email = "secretary@gmail.com"
+        person_id = save_member(
+            self.conn, self.cfg, role="general_sec", grade=12, section="A",
+            sr_no="secretary", name="Test Secretary", user_id=email, password="Initial123",
+        )
+
+        def credentials():
+            return self.conn.execute(
+                "SELECT password_hash,must_change_password FROM persons WHERE person_id=?", (person_id,)
+            ).fetchone()
+
+        initial = credentials()
+        self.assertNotEqual(initial["password_hash"], "Initial123")
+        self.assertTrue(verify_password("Initial123", initial["password_hash"]))
+        client = WSGIClient(self.app)
+        login = client.post("/login", data=dict(user_id=email, password="Initial123"))
+        self.assertEqual(login[1]["location"], "/change-password")
+        csrf = client.csrf_token("/change-password")
+
+        status, _, page = client.post(
+            "/change-password", data=dict(csrf_token=csrf, password="Updated123", confirm="Different123"),
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("Passwords must match.", page)
+        self.assertNotIn("Updated123", page)
+        self.assertNotIn("Different123", page)
+        self.assertEqual(credentials(), initial)
+        self.assertEqual(client.get("/members")[1]["location"], "/change-password")
+
+        changed = client.post(
+            "/change-password", data=dict(csrf_token=csrf, password="Updated123", confirm="Updated123"),
+        )
+        self.assertEqual(changed[1]["location"], "/activity")
+        self.assertEqual(client.get("/members")[0], 200)
+        updated = credentials()
+        self.assertFalse(updated["must_change_password"])
+        self.assertNotEqual(updated["password_hash"], "Updated123")
+        self.assertTrue(verify_password("Updated123", updated["password_hash"]))
+        self.assertFalse(verify_password("Initial123", updated["password_hash"]))
 
     def test_member_admin_and_otp(self):
         anon = WSGIClient(self.app)

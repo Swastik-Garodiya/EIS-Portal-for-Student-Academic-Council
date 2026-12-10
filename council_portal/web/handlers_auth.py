@@ -7,7 +7,7 @@ from council_portal.security import check_rate_limit, hash_password, verify_pass
 from council_portal.services.auth_service import authenticate_user, get_my_activity, logout_session
 from council_portal.services.mail_service import _send_via_smtp
 from council_portal.web.router import Response
-from council_portal.web.templates import element, field, form, render_page, table
+from council_portal.web.templates import component, element, field, form, render_page, table
 
 
 def register_auth_routes(router):
@@ -54,9 +54,22 @@ def register_auth_routes(router):
         resp.set_cookie("eurotools_session", "", max_age=0)
         return resp
 
-    password_fields = field("New Password", "password", "password") + field(
-        "Confirm New Password", "confirm", "password"
-    )
+    def password_screen(req, title, error=""):
+        body = element(
+            "section",
+            element("h1", title),
+            component("passwordForm", dict(
+                path=req.path,
+                token=req.ctx.csrf_token if req.ctx else None,
+                submit=title,
+                error=error,
+            )),
+            className="card",
+        )
+        return Response.html(
+            render_page(title=title, body=body, ctx=req.ctx),
+            status="400 Bad Request" if error else "200 OK",
+        )
 
     def update(req, pid, keep=""):
         password = req.form_one("password")
@@ -77,12 +90,15 @@ def register_auth_routes(router):
 
     @router.get("/change-password")
     def change(req):
-        return screen(req, "Change Password", password_fields, "Change Password")
+        return password_screen(req, "Change Password")
 
     @router.post("/change-password")
     def save(req):
-        with transaction(req.conn):
-            update(req, req.ctx.person_id, req.ctx.session_id)
+        try:
+            with transaction(req.conn):
+                update(req, req.ctx.person_id, req.ctx.session_id)
+        except ValueError as exc:
+            return password_screen(req, "Change Password", str(exc))
         return Response.redirect("/activity")
 
     @router.get("/forgot-password", require_auth=False)
@@ -158,7 +174,7 @@ def register_auth_routes(router):
 
     @router.get("/reset-password", require_auth=False)
     def reset(req):
-        return screen(req, "Reset Password", password_fields, "Reset Password")
+        return password_screen(req, "Reset Password")
 
     @router.post("/reset-password", require_auth=False)
     def finish(req):

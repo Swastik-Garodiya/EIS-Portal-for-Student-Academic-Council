@@ -38,6 +38,37 @@ export function PortalForm({children, path, token, submit, fields, method = "pos
   </form>;
 }
 
+export function PasswordForm({path, token, submit, error}) {
+  const [mismatch, setMismatch] = useState(false);
+
+  function matches(form) {
+    return form.elements.password.value === form.elements.confirm.value;
+  }
+
+  return <PortalForm {...{path, token, submit}}
+    onChange={event => {
+      const form = event.currentTarget;
+      setMismatch(Boolean(form.elements.confirm.value) && !matches(form));
+    }}
+    onSubmit={event => {
+      if (!matches(event.currentTarget)) {
+        event.preventDefault();
+        setMismatch(true);
+        event.currentTarget.elements.confirm.focus();
+      }
+    }}>
+    <label>New Password
+      <input type="password" name="password" autoComplete="new-password" minLength={6} required/>
+    </label>
+    <label>Confirm New Password
+      <input type="password" name="confirm" autoComplete="new-password" minLength={6} required
+        aria-invalid={mismatch || undefined} aria-describedby={mismatch ? "password-mismatch" : undefined}/>
+    </label>
+    {mismatch && <p id="password-mismatch" role="alert">Passwords must match.</p>}
+    {error && <p role="alert">{error}</p>}
+  </PortalForm>;
+}
+
 export function DropFile() {
   const input = React.useRef(null);
   const [over, setOver] = useState(false);

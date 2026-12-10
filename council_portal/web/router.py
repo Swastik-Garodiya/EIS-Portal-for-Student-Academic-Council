@@ -26,7 +26,12 @@ class Response:
 
     @classmethod
     def html(cls, html_str: str, status: str = "200 OK") -> "Response":
-        return cls(status=status, body=html_str.encode("utf-8"), content_type="text/html; charset=utf-8")
+        return cls(
+            status=status,
+            body=html_str.encode("utf-8"),
+            content_type="text/html; charset=utf-8",
+            headers=[("Cache-Control", "private, no-store")],
+        )
 
     @classmethod
     def json(cls, data: Any, status: str = "200 OK") -> "Response":

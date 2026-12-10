@@ -2,7 +2,7 @@ import React from "react";
 import {createRoot} from "react-dom/client";
 import {Assignment} from "./assignment";
 import {ChapterTask} from "./chapter";
-import {Calendar, DataTable, DropFile, Field, Panels, PortalForm} from "./views";
+import {Calendar, DataTable, DropFile, Field, Panels, PasswordForm, PortalForm} from "./views";
 
 function Logo() {
   return <img className="school-logo" src="/static/school-logo.png" alt="Euro International School"/>;
@@ -33,6 +33,7 @@ function render(model) {
     case "table": return <DataTable {...props}/>;
     case "panels": return <Panels {...props} render={render}/>;
     case "form": return <PortalForm {...props}>{render(props.fields)}</PortalForm>;
+    case "passwordForm": return <PasswordForm {...props}/>;
     case "assignment": return <Assignment {...props}/>;
     case "dropFile": return <DropFile/>;
     case "calendar": return <Calendar {...props}/>;
