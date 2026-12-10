@@ -19,7 +19,7 @@ from council_portal.services.curriculum_service import (
 )
 from council_portal.services.mentoring_service import ConflictError
 from council_portal.web.router import Request, Response, Router
-from council_portal.web.templates import badge, esc, render_page
+from council_portal.web.templates import component, element, render_page
 
 
 def register_curriculum_routes(router: Router) -> None:
@@ -50,7 +50,7 @@ def register_curriculum_routes(router: Router) -> None:
             return Response.html(
                 render_page(
                     title="Not Found",
-                    body_html="<div class='card'><h1>Chapter task not found</h1></div>",
+                    body=element("div", element("h1", "Chapter task not found"), className="card"),
                     ctx=req.ctx,
                 ),
                 status="404 Not Found",
@@ -70,14 +70,6 @@ def register_curriculum_routes(router: Router) -> None:
         allowed = json.loads(task["assigned_concepts"])
         concepts = [r for r in concepts if not allowed or r["concept_id"] in allowed]
         concept_map = {c["concept_id"]: c["concept_title"] for c in concepts}
-        concept_checks = (
-            "".join(
-                f'<label class="checkbox-item"><input type="checkbox" name="concept_ids" value="{esc(c["concept_id"])}"> {esc(c["concept_title"])}</label>'
-                for c in concepts
-            )
-            or "<span class='muted'>Chapter-level work (no sub-concepts listed in sheet).</span>"
-        )
-
         items = req.conn.execute(
             "SELECT * FROM resource_items WHERE chapter_task_id = ? ORDER BY created_at ASC",
             (tid,),
@@ -92,17 +84,8 @@ def register_curriculum_routes(router: Router) -> None:
             (tid,),
         ).fetchall()
 
-        item_cards = []
-        submittable_ids = []
+        cards = []
         for it in items:
-            if is_sec_or_lead:
-                from council_portal.web.templates import form
-
-                item_cards.append(
-                    form(
-                        req, f"/council/curriculum/items/{it['item_id']}/delete", "", "Delete " + it["title"]
-                    )
-                )
             vers = req.conn.execute(
                 "SELECT * FROM resource_item_versions WHERE item_id = ? ORDER BY version_num DESC",
                 (it["item_id"],),
@@ -119,202 +102,52 @@ def register_curriculum_routes(router: Router) -> None:
             cids = json.loads(it["concept_ids_json"] or "[]")
             c_names = [concept_map.get(cid, cid) for cid in cids]
             latest_ver = vers[0] if vers else None
-            open_link = ""
+            links = []
             if latest_ver:
                 if latest_ver["external_url"]:
-                    open_link = f"<a href='{esc(latest_ver['external_url'])}' target='_blank' rel='noopener' class='btn btn-sm'>Open link</a>"
+                    links.append(dict(label="Open link", path=latest_ver["external_url"], newTab=True))
                 elif latest_ver["stored_file_path"]:
-                    signed_preview = sign_file_access_url(
-                        req.config.secret_key, latest_ver["version_id"], req.ctx.person_id, download=False
-                    )
-                    signed_dl = sign_file_access_url(
-                        req.config.secret_key, latest_ver["version_id"], req.ctx.person_id, download=True
-                    )
-                    open_link = (
-                        f"<a href='{esc(signed_preview)}' target='_blank' rel='noopener' class='btn btn-sm'>Preview file</a> "
-                        f"<a href='{esc(signed_dl)}' class='btn btn-sm'>Open original ({esc(latest_ver['original_filename'])})</a>"
-                    )
+                    for label, download in (
+                        ("Preview file", False), (f"Open original ({latest_ver['original_filename']})", True),
+                    ):
+                        path = sign_file_access_url(req.config.secret_key, latest_ver["version_id"],
+                                                    req.ctx.person_id, download=download)
+                        links.append(dict(label=label, path=path, newTab=not download))
 
-            ver_hist = "".join(
-                f"<li>v{v['version_num']} ({esc(v['created_at'][:16])}) — {esc(v['original_filename'] or v['external_url'])} {esc(v['notes'])}</li>"
-                for v in vers
-            )
-            if is_sec_or_lead:
-                ver_hist += "".join(
-                    "<li>"
-                    + form(
-                        req,
-                        f"/council/curriculum/versions/{v['version_id']}/delete",
-                        "",
-                        "Delete version " + str(v["version_num"]),
-                    )
-                    + "</li>"
-                    for v in vers
-                )
-            dec_hist = "".join(
-                f"<li>v{d['version_num']}: {badge(d['decision'])} by {esc(d['reviewer_name'])} "
-                + (f"(Score: {d['internal_score']}/10) " if d["internal_score"] else "")
-                + f"— {esc(d['comment'])}</li>"
-                for d in decs
-            )
+            cards.append(dict(
+                id=it["item_id"], title=it["title"], status=it["status"], kind=it["item_kind"],
+                version=it["current_version_num"], concepts=c_names, feedback=it["latest_comment"],
+                links=links,
+                versions=[dict(id=v["version_id"], number=v["version_num"], created=v["created_at"][:16],
+                               source=v["original_filename"] or v["external_url"], notes=v["notes"])
+                          for v in vers],
+                decisions=[dict(id=d["decision_id"], version=d["version_num"], decision=d["decision"],
+                                reviewer=d["reviewer_name"], score=d["internal_score"], comment=d["comment"])
+                           for d in decs],
+                canReview=is_sec_or_lead and it["status"] in {"submitted", "changes_requested"},
+                canWithdraw=(is_sec_or_lead and it["status"] == "approved") or (
+                    is_owner_curator and it["status"] not in {"withdrawn", "declined"}),
+                canRevise=is_owner_curator and it["status"] == "changes_requested",
+            ))
 
-            if it["status"] in {"draft", "changes_requested"}:
-                submittable_ids.append(it["item_id"])
-
-            rev_form = ""
-            if is_sec_or_lead and it["status"] in {"submitted", "changes_requested", "approved"}:
-                if it["status"] in {"submitted", "changes_requested"}:
-                    score_field = (
-                        f"<div class='form-group'><label for='sc-{esc(it['item_id'])}'>Optional 10-point score</label>"
-                        f"<input id='sc-{esc(it['item_id'])}' name='internal_score' type='number' min='1' max='10' style='width:110px;'></div>"
-                        if req.config.enable_optional_internal_score
-                        else ""
-                    )
-                    rev_form = f"""
-                    <form method="post" action="/council/curriculum/items/{esc(it["item_id"])}/review" class="card" style="background:var(--color-surface-muted);margin-top:10px;">
-                      <input type="hidden" name="csrf_token" value="{esc(req.ctx.csrf_token)}">
-                      <div class="actions-inline">
-                        <div>
-                          <label for="dec-{esc(it["item_id"])}">Decision</label>
-                          <select id="dec-{esc(it["item_id"])}" name="decision">
-                            <option value="approved">Approve item</option>
-                            <option value="changes_requested">Request specific changes</option>
-                            <option value="declined">Reject with reason</option>
-                          </select>
-                        </div>
-                        {score_field}
-                      </div>
-                      <div class="form-group"><label for="cmt-{esc(it["item_id"])}">Comments / required changes</label><textarea id="cmt-{esc(it["item_id"])}" name="comment"></textarea></div>
-                      <button type="submit" class="btn btn-sm btn-primary">Save item decision</button>
-                    </form>
-                    """
-            if (is_sec_or_lead and it["status"] == "approved") or (
-                is_owner_curator and it["status"] not in {"withdrawn", "declined"}
-            ):
-                rev_form += f"""
-                    <form method="post" action="/council/curriculum/items/{esc(it["item_id"])}/withdraw" class="actions-inline" style="margin-top:8px;">
-                      <input type="hidden" name="csrf_token" value="{esc(req.ctx.csrf_token)}">
-                      <input name="reason" type="text" placeholder="Reason to withdraw resource" required style="min-height:36px;width:240px;">
-                      <button type="submit" class="btn btn-sm btn-danger">Withdraw resource</button>
-                    </form>
-                    """
-
-            revise_form = ""
-            if is_owner_curator and it["status"] == "changes_requested":
-                revise_form = f"""
-                <form method="post" action="/council/curriculum/tasks/{esc(tid)}/draft" enctype="multipart/form-data" class="card" style="background:var(--color-warn-bg);margin-top:10px;">
-                  <input type="hidden" name="csrf_token" value="{esc(req.ctx.csrf_token)}">
-                  <input type="hidden" name="existing_item_id" value="{esc(it["item_id"])}">
-                  <strong>Revise returned item</strong>{concept_checks}
-                  <div class="form-group"><label>Updated title</label><input name="title" type="text" value="{esc(it["title"])}" required></div>
-                  <div class="grid-2">
-                    <div class="form-group"><label>Upload revised file</label><input name="resource_file" type="file"></div>
-                    <div class="form-group"><label>Or updated YouTube URL</label><input name="external_url" type="url"></div>
-                  </div>
-                  <div class="form-group"><label>Revision note</label><input name="notes" type="text"></div>
-                  <button type="submit" class="btn btn-sm btn-primary">Save revision draft</button>
-                </form>
-                """
-
-            item_cards.append(f"""
-            <div class="card">
-              <div class="card-row">
-                <div>
-                  <h3 class="card-title">{esc(it["title"])} {badge(it["status"])}</h3>
-                  <p class="muted">Kind: {esc(it["item_kind"])} &bull; Current v{it["current_version_num"]} &bull; Concepts: {esc(", ".join(c_names) or "General chapter coverage")}</p>
-                </div>
-                <div class="actions-inline">{open_link}</div>
-              </div>
-              {f"<p><strong>Latest feedback:</strong> {esc(it['latest_comment'])}</p>" if it["latest_comment"] else ""}
-              <details><summary>Version &amp; review history ({len(vers)} version(s))</summary><ul>{ver_hist}</ul><ul>{dec_hist}</ul></details>
-              {rev_form}
-              {revise_form}
-            </div>
-            """)
-
-        submit_box = ""
-        if is_owner_curator and submittable_ids:
-            chk_items = "".join(
-                f'<label class="checkbox-item"><input type="checkbox" name="item_ids" value="{esc(it["item_id"])}" checked> {esc(it["title"])} ({esc(it["status"])})</label>'
-                for it in items
-                if it["status"] == "draft"
-            )
-            if chk_items:
-                submit_box = f"""
-                <form method="post" action="/council/curriculum/tasks/{esc(tid)}/submit" class="card banner-info">
-                  <input type="hidden" name="csrf_token" value="{esc(req.ctx.csrf_token)}">
-                  <strong>Submit chapter's ready items for Academic Resources review</strong>
-                  <div class="checkbox-row" style="margin:8px 0;">{chk_items}</div>
-                  <button type="submit" class="btn btn-primary">Submit for review</button>
-                </form>
-                """
-
-        curator_draft_form = ""
-        if is_owner_curator:
-            curator_draft_form = f"""
-            <section class="card">
-              <h2 class="card-title">Draft New Resource Item</h2>
-              <form method="post" action="/council/curriculum/tasks/{esc(tid)}/draft" enctype="multipart/form-data">
-                <input type="hidden" name="csrf_token" value="{esc(req.ctx.csrf_token)}">
-                <div class="form-group"><label for="ri-title">Resource title</label><input id="ri-title" name="title" type="text" required></div>
-                <div class="form-group"><label>Relevant concepts</label><div class="checkbox-row">{concept_checks}</div></div>
-                <div class="grid-2">
-                  <div class="form-group"><label for="ri-file">Upload PDF, worksheet, image or video</label><input id="ri-file" name="resource_file" type="file"></div>
-                  <div class="form-group"><label for="ri-url">Or YouTube video / Shorts URL</label><input id="ri-url" name="external_url" type="url"></div>
-                </div>
-                <div class="form-group"><label for="ri-notes">Curator notes</label><input id="ri-notes" name="notes" type="text"></div>
-                <button type="submit" class="btn btn-primary">Save draft item</button>
-              </form>
-            </section>
-            """
-
-        sec_controls = ""
-        if is_sec_or_lead:
-            sub_btns = "".join(
-                f"<div class='actions-inline' style='margin-bottom:6px;'>"
-                f"<span>Submission #{s['submission_num']} ({esc(s['submitted_at'][:16])}) — Owner: {esc(s['owner_name'] or 'Unclaimed')}</span> "
-                + (
-                    f"<form method='post' action='/council/curriculum/submissions/{esc(s['submission_id'])}/claim' style='display:inline;'>"
-                    f"<input type='hidden' name='csrf_token' value='{esc(req.ctx.csrf_token)}'>"
-                    f"<button type='submit' class='btn btn-sm'>Claim review</button></form>"
-                    if not s["claimed_by_person_id"]
-                    else ""
-                )
-                + "</div>"
+        body = component("chapter", dict(
+            id=tid, token=req.ctx.csrf_token, canManage=is_sec_or_lead, isCurator=is_owner_curator,
+            showScore=req.config.enable_optional_internal_score, items=cards,
+            concepts=[(c["concept_id"], c["concept_title"]) for c in concepts],
+            task=dict(grade=task["grade"], subject=task["subject"], title=task["chapter_title"],
+                      book=task["book_or_part"], curator=task["curator_name"], owner=task["review_owner_name"],
+                      status=task["status"], brief=task["brief"], deadline=task["deadline"],
+                      coverage=task["required_coverage_note"]),
+            submissions=[
+                dict(id=s["submission_id"], number=s["submission_num"], submitted=s["submitted_at"][:16],
+                     owner=s["owner_name"], claimed=bool(s["claimed_by_person_id"]))
                 for s in submissions
-            )
-            sec_controls = f"""
-            <section class="card">
-              <h2 class="card-title">Secretary Review &amp; Chapter Completion</h2>
-              {sub_btns or "<p class='muted'>No submissions yet.</p>"}
-              <form method="post" action="/council/curriculum/tasks/{esc(tid)}/accept">
-                <input type="hidden" name="csrf_token" value="{esc(req.ctx.csrf_token)}">
-                <button type="submit" class="btn btn-primary">Accept chapter completion</button>
-              </form>
-            </section>
-            """
-
-        body = f"""
-        <div class="card">
-          <div class="card-row">
-            <div>
-              <h1>Grade {task["grade"]} {esc(task["subject"])} &bull; {esc(task["chapter_title"])}</h1>
-              <p class="muted">{esc(task["book_or_part"])} &bull; Curator: {esc(task["curator_name"])} &bull; Review owner: {esc(task["review_owner_name"] or "Unclaimed")} &bull; {badge(task["status"])}</p>
-            </div>
-            <a href="/council/curriculum" class="btn">Academic Resources</a>
-          </div>
-          <p><strong>Brief:</strong> {esc(task["brief"] or "Standard chapter coverage")} &bull; <strong>Deadline:</strong> {esc(task["deadline"] or "Open")}</p>
-          {f"<p><strong>Required coverage note:</strong> {esc(task['required_coverage_note'])}</p>" if task["required_coverage_note"] else ""}
-        </div>
-        {sec_controls}
-        {submit_box}
-        {"".join(item_cards) or "<div class='card'><p class='muted'>No resource items drafted yet.</p></div>"}
-        {curator_draft_form}
-        """
+            ] if is_sec_or_lead else [],
+        ))
         return Response.html(
             render_page(
                 title=task["chapter_title"],
-                body_html=body,
+                body=body,
                 ctx=req.ctx,
                 active_nav="curriculum",
                 flash_success=req.query_one("msg"),
@@ -440,7 +273,9 @@ def register_curriculum_routes(router: Router) -> None:
         vid = req.path_params["version_id"]
         ver = can_access_resource_version(req.conn, req.ctx, vid)
         if not ver or not ver["stored_file_path"]:
-            return Response.html("<h1>404 Not Found</h1>", status="404 Not Found")
+            return Response.html(render_page(title="404 Not Found", ctx=req.ctx,
+                                             body=element("h1", "404 Not Found")),
+                                 status="404 Not Found")
 
         dl = req.query_one("download") == "1"
         if "sig" in req.query or "expires" in req.query:

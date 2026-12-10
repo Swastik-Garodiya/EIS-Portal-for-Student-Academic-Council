@@ -7,7 +7,7 @@ from council_portal.config import ALL_GRADES, DEFAULT_SECTIONS, ROLE_DEFINITIONS
 from council_portal.domain import now_ist, validate_date_iso, week_monday
 from council_portal.services.members import save_member
 from council_portal.services.reporting_service import CELLS, events, review
-from council_portal.web.templates import esc, field, form, panels, render_page, role_label, table
+from council_portal.web.templates import component, element, field, form, hidden, panels, render_page, role_label, table
 from council_portal.web.router import Response
 
 
@@ -17,7 +17,7 @@ def require(req, *roles):
 
 
 def page(req, title, body):
-    return Response.html(render_page(title=title, ctx=req.ctx, body_html=f"<h1>{esc(title)}</h1>" + body))
+    return Response.html(render_page(title=title, ctx=req.ctx, body=element("h1", title) + body))
 
 
 def week_grid(req, only=""):
@@ -27,18 +27,17 @@ def week_grid(req, only=""):
     selected = only or req.query_one("cell")
 
     def link(day, cell=selected):
-        return "?" + esc(urlencode({"week": day.isoformat(), "cell": cell}))
+        return "?" + urlencode({"week": day.isoformat(), "cell": cell})
 
-    nav = f'<div class="actions"><a href="{link(monday - timedelta(days=7))}">← Previous Week</a><a href="{link(today)}">Today</a><a href="{link(monday + timedelta(days=7))}">Next Week →</a></div>'
+    navigation = [
+        ("← Previous Week", link(monday - timedelta(days=7))),
+        ("Today", link(today)),
+        ("Next Week →", link(monday + timedelta(days=7))),
+    ]
+    filters = []
     if req.ctx.is_senior and not only:
-        nav += (
-            '<div class="actions">'
-            + "".join(
-                f'<a href="{link(monday, k)}">{esc(name)}</a>'
-                for k, name in [("", "All")] + [(k, v[0]) for k, v in CELLS.items()]
-            )
-            + "</div>"
-        )
+        filters = [(name, link(monday, key)) for key, name in
+                   [("", "All"), *((key, value[0]) for key, value in CELLS.items())]]
     grouped = {}
     for cell, (name, _, _) in CELLS.items():
         if selected and selected != cell:
@@ -60,26 +59,22 @@ def week_grid(req, only=""):
                 ("Topic", "topic"),
                 ("Status", "status"),
             ]
-            dl = "".join(f"<dt>{label}</dt><dd>{esc(e[k])}</dd>" for label, k in details if e[k])
-            actions = ""
+            complete = None
             if (
                 cell == "student_support"
                 and e["status"] == "scheduled"
                 and (req.ctx.is_senior or req.ctx.has_role("student_support_sec"))
             ):
-                actions = form(req, "/council/mentoring/done/" + e["id"], "", "Mark Session Complete")
-            card = f'<button class="event {cell}" data-dialog>{esc(e["subject"])}<small>{esc(e["full_name"])}</small></button><dialog><h2>{esc(name)}</h2><dl>{dl}</dl>{actions}<form method="dialog"><button>Close</button></form></dialog>'
-            grouped.setdefault((e["day"], e["slot"]), []).append(card)
-    grid = "<tr><th>Period</th>" + "".join(f"<th>{d:%a}<br>{d:%d %b}</th>" for d in days) + "</tr>"
-    for slot in ["Deadline", *TIMETABLE_SLOTS]:
-        grid += (
-            "<tr><th>"
-            + slot
-            + "</th>"
-            + "".join("<td>" + "".join(grouped.get((d.isoformat(), slot), [])) + "</td>" for d in days)
-            + "</tr>"
-        )
-    return nav + '<div class="scroll"><table class="week">' + grid + "</table></div>"
+                complete = "/council/mentoring/done/" + e["id"]
+            grouped.setdefault(e["day"], {}).setdefault(e["slot"], []).append(dict(
+                id=e["id"], cell=cell, title=name, subject=e["subject"], member=e["full_name"],
+                details=[(label, e[key]) for label, key in details if e[key]], complete=complete,
+            ))
+    return component("calendar", dict(
+        navigation=navigation, filters=filters, token=req.ctx.csrf_token, events=grouped,
+        days=[(d.isoformat(), f"{d:%a}", f"{d:%d %b}") for d in days],
+        slots=["Deadline", *TIMETABLE_SLOTS],
+    ))
 
 
 def register_ops_routes(router):
@@ -93,7 +88,7 @@ def register_ops_routes(router):
         parts = []
         for cell, (name, _, _) in CELLS.items():
             parts.append(
-                (name, f'<a href="/review/{cell}.csv" download>Download CSV</a>' + table(*review(req, cell)))
+                (name, element("a", "Download CSV", href=f"/review/{cell}.csv", download=True) + table(*review(req, cell)))
             )
         return page(req, "Review", panels(parts, parts[0][0]))
 
@@ -134,14 +129,14 @@ def register_ops_routes(router):
 
         def member_form(row=None):
             v = row or {}
-            inputs = "".join(
+            inputs = [
                 field(label, k, t, value=v.get(col, ""))
                 for label, k, t, col in [
                     ("SR Number", "sr_no", "text", "sr_number"),
                     ("User ID", "user_id", "email", "email"),
                     ("Full Name", "name", "text", "full_name"),
                 ]
-            )
+            ]
             inputs += field(
                 "Post",
                 "role",
@@ -158,25 +153,22 @@ def register_ops_routes(router):
                 required=not row,
             )
             if row:
-                inputs += "".join(
-                    f'<input type="hidden" name="{k}" value="{esc(v[k])}">'
-                    for k in ("person_id", "assignment_id")
-                )
+                inputs += [hidden(k, v[k]) for k in ("person_id", "assignment_id")]
             return form(req, "/members", inputs, "Update Member" if row else "Add Member")
 
         query = req.query_one("q").strip()
-        update = (
-            '<form method="get">'
-            + field("Search by SR Number, User ID, Full Name or Post", "q", value=query)
-            + "<button>Search</button></form>"
-        )
+        update = component("form", dict(
+            method="get", fields=field("Search by SR Number, User ID, Full Name or Post", "q", value=query),
+            submit="Search",
+        ))
         for r in rows:
             if (
                 query
                 and query.lower()
                 in " ".join((r["sr_number"], r["email"], r["full_name"], role_label(r["role_code"]))).lower()
             ):
-                update += f'<p><a href="?member={esc(r["assignment_id"])}">{esc(r["full_name"])} · {esc(role_label(r["role_code"]))}</a></p>'
+                update += element("p", element("a", f"{r['full_name']} · {role_label(r['role_code'])}",
+                                               href=f"?member={r['assignment_id']}"))
             if r["assignment_id"] == req.query_one("member"):
                 update += member_form(r)
         groups = {
@@ -200,10 +192,10 @@ def register_ops_routes(router):
                 [r[k] for k in ("sr_number", "full_name", "grade", "section", "email")]
                 + [role_label(r["role_code"])]
             )
-        directory = "<h3>Academic Council</h3>" + "".join(
-            f"<h3>{name}</h3>" + table(["SR Number", "Name", "Class", "Section", "User ID", "Post"], values)
+        directory = element("h3", "Academic Council") + [
+            element("h3", name) + table(["SR Number", "Name", "Class", "Section", "User ID", "Post"], values)
             for name, values in groups.items()
-        )
+        ]
         return page(
             req,
             "Council Members",

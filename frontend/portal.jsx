@@ -1,8 +1,8 @@
-import React, {useEffect, useRef} from "react";
-import {Field, DataTable, Panels} from "./views";
+import React from "react";
 import {createRoot} from "react-dom/client";
-import parse, {attributesToProps, domToReact} from "html-react-parser";
-import {initializeAssignment} from "./assignment";
+import {Assignment} from "./assignment";
+import {ChapterTask} from "./chapter";
+import {Calendar, DataTable, DropFile, Field, Panels, PortalForm} from "./views";
 
 function Logo() {
   return <img className="school-logo" src="/static/school-logo.png" alt="Euro International School"/>;
@@ -13,52 +13,43 @@ function Header({user, links, title}) {
     <a key={path} href={path} className={name === title ? "current" : ""}>{name}</a>
   )}</nav><aside>{user.admin && <span className="badge">Admin Console</span>}
     <strong>{user.name}</strong>{user.role}
-    <form method="post" action="/logout"><input type="hidden" name="csrf_token" value={user.csrf}/>
-      <button>Sign Out</button></form></aside></header>;
+    <PortalForm path="/logout" token={user.csrf} submit="Sign Out"/>
+  </aside></header>;
 }
 
-function PortalForm({children, ...props}) {
-  const ref = useRef(null);
-  useEffect(() => { initializeAssignment(ref.current); }, []);
-  return <form {...props} ref={ref}>{children}</form>;
-}
-
-function PageBody({body}) {
-  const render = fragment => parse(fragment, options);
-  const options = {replace(node) {
-    const a = node.attribs;
-    if (!a) return;
-    const props = attributesToProps(a, node.name);
-    const children = () => domToReact(node.children, options);
-    if (node.name === "form") return <PortalForm {...props}>{children()}</PortalForm>;
-    if (node.name === "portal-view") {
-      const model = JSON.parse(a["data-props"]);
-      switch (a["data-view"]) {
-        case "field": return <Field {...model}/>;
-        case "table": return <DataTable {...model}/>;
-        case "panels": return <Panels {...model} render={render}/>;
-        case "form": return <PortalForm method="post" action={model.path} encType="multipart/form-data">
-          {model.token && <input type="hidden" name="csrf_token" value={model.token}/>}
-          {render(model.fields)}<button>{model.submit}</button>
-        </PortalForm>;
-      }
+function render(model) {
+  if (Array.isArray(model)) return model.map((child, index) =>
+    <React.Fragment key={index}>{render(child)}</React.Fragment>);
+  if (model == null || typeof model !== "object") return model;
+  const {view, props} = model;
+  switch (view) {
+    case "element": {
+      const {tag, props: attributes, children} = props;
+      return children.length
+        ? React.createElement(tag, attributes, render(children))
+        : React.createElement(tag, attributes);
     }
-    if ("data-dialog" in a)
-      return <button {...props} onClick={e => e.currentTarget.nextElementSibling.showModal()}>{children()}</button>;
-    if (node.name === "label" && a.class === "drop")
-      return <label {...props} onDragOver={e => {e.preventDefault(); e.currentTarget.classList.add("over");}}
-        onDragLeave={e => e.currentTarget.classList.remove("over")} onDrop={e => {
-          e.preventDefault(); e.currentTarget.classList.remove("over");
-          e.currentTarget.querySelector("input").files = e.dataTransfer.files;
-        }}>{children()}</label>;
-  }};
-  return parse(body, options);
+    case "field": return <Field {...props}/>;
+    case "table": return <DataTable {...props}/>;
+    case "panels": return <Panels {...props} render={render}/>;
+    case "form": return <PortalForm {...props}>{render(props.fields)}</PortalForm>;
+    case "assignment": return <Assignment {...props}/>;
+    case "dropFile": return <DropFile/>;
+    case "calendar": return <Calendar {...props}/>;
+    case "error": return <section className="card banner-danger">
+      <h1>{props.title}</h1>{props.message && <p role="alert">{props.message}</p>}
+      {props.back ? <button type="button" onClick={() => window.history.back()}>Go back and edit</button>
+        : <a href={props.home ? "/" : "/activity"}>{props.home ? "Home" : "My Activity"}</a>}
+    </section>;
+    case "chapter": return <ChapterTask {...props}/>;
+    default: throw new Error("Unknown portal view: " + view);
+  }
 }
 
 function Portal({page}) {
   return <>{page.user && <Header {...page}/>}<main className={page.user ? "" : "public"}>
     {page.messages.map((message, i) => <p role="status" key={i}>{message}</p>)}
-    {!page.user && <Logo/>}<PageBody body={page.body}/></main></>;
+    {!page.user && <Logo/>}{render(page.body)}</main></>;
 }
 
 createRoot(document.getElementById("portal")).render(<Portal page={JSON.parse(document.getElementById("page-data").textContent)}/>);

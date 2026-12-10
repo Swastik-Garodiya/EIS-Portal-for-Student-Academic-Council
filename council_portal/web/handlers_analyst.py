@@ -4,7 +4,7 @@ from council_portal.question_configs import OBSERVATION_REPORT_QUESTIONS
 from council_portal.services.analyst_service import schedule_observation_visit
 from council_portal.services.reporting_service import events, qa
 from council_portal.services.scheduling import require_candidate
-from council_portal.web.handlers_mentoring import answers, questions, schedule_fields
+from council_portal.web.handlers_mentoring import answers, questions, schedule_form
 from council_portal.web.handlers_ops import page, require
 from council_portal.web.router import Response
 from council_portal.web.templates import form, panels, table
@@ -22,10 +22,8 @@ def register_analyst_routes(router):
             items.append(
                 (
                     "Schedule Classroom Observation",
-                    form(
-                        req,
-                        BASE + "/schedule",
-                        schedule_fields("analyst", JUNIOR_GRADES),
+                    schedule_form(
+                        req, BASE + "/schedule", "analyst", JUNIOR_GRADES,
                         "Schedule Classroom Observation",
                     ),
                 )

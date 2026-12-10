@@ -259,6 +259,14 @@ class Router:
         start_response(resp.status, out_headers)
         return [resp.body]
 
+    def _error_page(self, req, status, message="", *, back=False):
+        from council_portal.web.templates import component, render_page
+
+        title = "Validation Error" if back else status
+        body = component("error", dict(title=title, message=message, back=back,
+                                       home=req.ctx is None))
+        return Response.html(render_page(title=title, body=body, ctx=req.ctx), status=status)
+
     def _dispatch(self, req: Request) -> Response:
         for route_method, regex, handler, require_auth, check_csrf in self.routes:
             if route_method != req.method:
@@ -282,7 +290,7 @@ class Router:
                     if (req.path == prefix or req.path.startswith(prefix + "/")) and not (
                         req.ctx.role_codes & roles
                     ):
-                        return Response.html("<h1>403 Forbidden</h1>", status="403 Forbidden")
+                        return self._error_page(req, "403 Forbidden")
 
             if check_csrf and req.ctx is not None:
                 token = ""
@@ -291,37 +299,17 @@ class Router:
                 else:
                     token = req.form_one("csrf_token", "")
                 if token != req.ctx.csrf_token:
-                    return Response.html(
-                        "<h1>403 Forbidden</h1><p>Invalid or missing CSRF token.</p>", status="403 Forbidden"
-                    )
+                    return self._error_page(req, "403 Forbidden", "Invalid or missing CSRF token.")
 
             try:
                 return handler(req)
             except PermissionError as exc:
                 if req.headers.get("content-type", "").startswith("application/json"):
                     return Response.json({"error": str(exc)}, status="403 Forbidden")
-                return Response.html(
-                    f"<!doctype html><html><head><title>403 Forbidden</title><link rel='stylesheet' href='/static/styles.css'></head>"
-                    f"<body><main class='main-wrap'><div class='banner banner-danger'><h1>403 Forbidden</h1><p>{escape_html(str(exc))}</p>"
-                    f"<p><a href='/activity'>My Activity</a></p></div></main></body></html>",
-                    status="403 Forbidden",
-                )
+                return self._error_page(req, "403 Forbidden", str(exc))
             except ValueError as exc:
                 if req.headers.get("content-type", "").startswith("application/json"):
                     return Response.json({"error": str(exc)}, status="400 Bad Request")
-                return Response.html(
-                    f"<!doctype html><html><head><title>400 Bad Request</title><link rel='stylesheet' href='/static/styles.css'></head>"
-                    f"<body><main class='main-wrap'><div class='banner banner-danger'><h1>Validation Error</h1><p>{escape_html(str(exc))}</p>"
-                    f"<p><a href='javascript:history.back()'>Go back and edit</a></p></div></main></body></html>",
-                    status="400 Bad Request",
-                )
+                return self._error_page(req, "400 Bad Request", str(exc), back=True)
 
-        return Response.html(
-            "<h1>404 Not Found</h1><p>Page not found.</p><p><a href='/'>Home</a></p>", status="404 Not Found"
-        )
-
-
-def escape_html(text: Any) -> str:
-    import html
-
-    return html.escape(str(text if text is not None else ""), quote=True)
+        return self._error_page(req, "404 Not Found", "Page not found.")
