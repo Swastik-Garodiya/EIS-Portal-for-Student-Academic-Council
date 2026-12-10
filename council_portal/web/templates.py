@@ -1,3 +1,4 @@
+import json
 from html import escape
 from council_portal.config import ROLE_DEFINITIONS
 
@@ -23,28 +24,26 @@ def badge(status, label=None):
 def render_page(
     *, title, body_html, ctx=None, active_nav="", flash_error="", flash_success="", flash_info=""
 ):
-    logo = '<img class="school-logo" src="/static/school-logo.png" alt="Euro International School">'
-    header = ""
+    links = []
+    user = None
     if ctx and not ctx.must_change_password:
         links = [("/activity", "My Activity")]
-        links.extend(
-            (path, name) for path, (name, roles) in CELLS.items() if ctx.is_senior or ctx.role_codes & roles
-        )
+        links.extend((path, name) for path, (name, roles) in CELLS.items()
+                     if ctx.is_senior or ctx.role_codes & roles)
         if ctx.is_senior:
             links.extend([("/members", "Council Members"), ("/review", "Review")])
         links.append(("/calendar", "Calendar"))
-        nav = "".join(
-            f'<a href="{path}" class="{("current" if name == title else "")}">{name}</a>'
-            for path, name in links
-        )
-        admin = '<span class="badge">Admin Console</span>' if ctx.is_senior else ""
-        header = f'<header>{logo}<nav>{nav}</nav><aside>{admin}<strong>{esc(ctx.full_name)}</strong>{esc(role_label(ctx.active_role_code))}<form action="/logout" method="post">{csrf(ctx)}<button>Sign Out</button></form></aside></header>'
-    else:
-        body_html = logo + body_html
-    messages = "".join(
-        f'<p role="status">{esc(m)}</p>' for m in (flash_error, flash_info, flash_success) if m
-    )
-    return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · EIS</title><link rel="stylesheet" href="/static/portal.css"><script defer src="/static/portal.js"></script></head><body>{header}<main class="{("public" if not header else "")}">{messages}{body_html}</main></body></html>'
+        user = dict(name=ctx.full_name, role=role_label(ctx.active_role_code),
+                    admin=ctx.is_senior, csrf=ctx.csrf_token)
+    model = dict(title=title, links=links, user=user, csrf=ctx.csrf_token if ctx else None, body=body_html,
+                 messages=[m for m in (flash_error, flash_info, flash_success) if m])
+    payload = json.dumps(model).replace("<", "\\u003c")
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>{esc(title)} &middot; EIS</title><link rel="stylesheet" href="/static/portal.css">'
+            f'</head><body><div id="portal"></div><noscript>Enable JavaScript to use the portal.</noscript>'
+            f'<script type="application/json" id="page-data">{payload}</script>'
+            f'<script defer src="/static/portal.js"></script></body></html>')
 
 
 def csrf(ctx):
@@ -52,43 +51,25 @@ def csrf(ctx):
 
 
 def field(label, name, kind="text", choices=None, value="", required=True):
-    attrs = f'name="{esc(name)}" ' + ("required" if required else "")
-    if choices is None:
-        control = f'<input {attrs} type="{kind}" value="{esc(value)}">'
-    else:
-        opts = []
-        for choice in choices:
-            key, text = choice if isinstance(choice, tuple) else (choice, choice)
-            selected = "selected" if str(key) == str(value) else ""
-            opts.append(f'<option value="{esc(key)}" {selected}>{esc(text)}</option>')
-        control = f"<select {attrs}>{''.join(opts)}</select>"
-    return f"<label>{esc(label)}{control}</label>"
+    options = None if choices is None else [
+        choice if isinstance(choice, tuple) else (choice, choice) for choice in choices
+    ]
+    return component("field", dict(label=label, name=name, kind=kind, choices=options,
+                                   value=value, required=required))
+
+
+def component(name, props):
+    return f'<portal-view data-view="{name}" data-props="{esc(json.dumps(props, default=str))}"></portal-view>'
 
 
 def form(req, path, fields, submit):
-    return f'<form action="{esc(path)}" method="post" enctype="multipart/form-data">{csrf(req.ctx)}{fields}<button>{esc(submit)}</button></form>'
+    return component("form", dict(path=path, fields=fields, submit=submit,
+                                  token=req.ctx.csrf_token if req.ctx else None))
 
 
 def panels(items, selected=""):
-    return (
-        '<div class="actions">'
-        + "".join(
-            f'<button type="button" data-panel="panel{i}" aria-expanded="{str(name == selected).lower()}">{esc(name)}</button>'
-            for i, (name, _) in enumerate(items)
-        )
-        + "</div>"
-        + "".join(
-            f'<section class="card" id="panel{i}" {("" if name == selected else "hidden")}><h2>{esc(name)}</h2>{body}</section>'
-            for i, (name, body) in enumerate(items)
-        )
-    )
+    return component("panels", dict(items=items, selected=selected))
 
 
 def table(headers, rows):
-    return (
-        '<div class="scroll"><table><thead><tr>'
-        + "".join(f"<th>{esc(x)}</th>" for x in headers)
-        + "</tr></thead><tbody>"
-        + "".join("<tr>" + "".join(f"<td>{esc(x)}</td>" for x in row) + "</tr>" for row in rows)
-        + "</tbody></table></div>"
-    )
+    return component("table", dict(headers=headers, rows=[list(row) for row in rows]))

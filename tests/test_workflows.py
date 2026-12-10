@@ -1,3 +1,4 @@
+from html import unescape
 import csv
 import io
 import json
@@ -37,7 +38,7 @@ class PortalWorkflow(unittest.TestCase):
             "/change-password",
         )
         self.assertEqual(client.get("/review")[1]["location"], "/change-password")
-        csrf = re.search('name="csrf_token" value="([^"]+)', client.get("/change-password")[2])[1]
+        csrf = client.csrf_token("/change-password")
         self.assertEqual(
             client.post(
                 "/change-password", data=dict(csrf_token=csrf, password="Updated123", confirm="Updated123")
@@ -52,7 +53,7 @@ class PortalWorkflow(unittest.TestCase):
         self.assertNotIn("<nav>", anon.get("/login")[2])
         self.assertEqual(anon.get("/boards/grade-10")[0], 404)
         _, admin, token = self.member("president")
-        self.assertIn("Admin Console", admin.get("/members")[2])
+        self.assertIn('"admin": true', admin.get("/members")[2])
         self.assertEqual(
             admin.post(
                 "/members",
@@ -211,7 +212,10 @@ class PortalWorkflow(unittest.TestCase):
         self.assertEqual(preview(b"Book,Grade\n")[2], "Use the right columns.")
         for _ in range(2):
             html = preview(b"grade, Subject ,chapter_name,subtopic\n7,Science,Life,Cells\n")[2]
-            key = re.search('name="token" value="([^"]+)', html)[1]
+            page_data = json.loads(re.search(r'id="page-data">(.*?)</script>', html)[1])
+            props = re.search(r'data-view="form" data-props="([^"]+)"', page_data["body"])[1]
+            fields = json.loads(unescape(props))["fields"]
+            key = re.search('name="token" value="([^"]+)', fields)[1]
             self.assertEqual(admin.post(path + "/import", data=dict(csrf_token=csrf, token=key))[0], 303)
         self.assertEqual(
             self.conn.execute("SELECT count(*) AS n FROM curriculum_concepts").fetchone()["n"], 1

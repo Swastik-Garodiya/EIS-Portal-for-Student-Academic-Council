@@ -1,9 +1,13 @@
 {
   "scripts": {
-    "build": "python -m compileall -q app.py council_portal"
+    "build": "esbuild frontend/portal.jsx --bundle --minify --legal-comments=linked --outfile=council_portal/static/portal.js"
   },
   "dependencies": {
     "@neon/config": "^1.14.18",
-    "@neon/env": "^2.1.21"
+    "@neon/env": "^2.1.21",
+    "esbuild": "^0.25.12",
+    "html-react-parser": "^5.2.17",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
   }
 }

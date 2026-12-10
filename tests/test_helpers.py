@@ -128,11 +128,11 @@ class WSGIClient:
         assert code == 200, f"Login failed for {council_id}: {code} {text[:200]}"
         return self.csrf_token()
 
-    def csrf_token(self) -> str:
-        _, _, html_text = self.get("/activity")
-        m = re.search(r'name="csrf_token" value="([^"]+)"', html_text)
-        assert m, "CSRF token not found in /council"
-        return m.group(1)
+    def csrf_token(self, path="/activity") -> str:
+        _, _, html_text = self.get(path)
+        model = re.search(r'<script type="application/json" id="page-data">(.*?)</script>', html_text, re.S)
+        assert model, "Missing portal page data"
+        return json.loads(model.group(1))["csrf"]
 
 
 class _TestEnvGuard:

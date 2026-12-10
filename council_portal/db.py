@@ -118,12 +118,40 @@ class DbConnection:
         self._raw.close()
 
 
+def _neon_address(database_url):
+    """Resolve only a configured Neon endpoint after local DNS fails."""
+    import certifi
+    import ipaddress
+    import json
+    import socket
+    from urllib.parse import urlencode, urlsplit
+    from urllib.request import urlopen
+
+    endpoint = urlsplit(database_url)
+    host = endpoint.hostname or ""
+    if not host.endswith(".neon.tech"):
+        return {}
+    try:
+        socket.getaddrinfo(host, endpoint.port or 5432, type=socket.SOCK_STREAM)
+        return {}
+    except socket.gaierror:
+        pass
+    query = urlencode({"name": host, "type": "A"})
+    with urlopen("https://dns.google/resolve?" + query, timeout=5) as response:
+        records = json.load(response)
+    addresses = [str(ipaddress.IPv4Address(row["data"])) for row in records.get("Answer", [])
+                 if row.get("type") == 1]
+    if not addresses:
+        raise ConnectionError("Neither local DNS nor Google Public DNS resolved the Neon endpoint.")
+    return {"hostaddr": addresses[0], "sslmode": "verify-full", "sslrootcert": certifi.where()}
+
+
 def _connect_postgres(database_url: str) -> DbConnection:
     try:
         import psycopg
         from psycopg.rows import dict_row
 
-        raw = psycopg.connect(database_url, autocommit=True, row_factory=dict_row)
+        raw = psycopg.connect(database_url, autocommit=True, row_factory=dict_row, **_neon_address(database_url))
         return DbConnection(raw, "postgres")
     except ImportError:
         pass
@@ -132,7 +160,7 @@ def _connect_postgres(database_url: str) -> DbConnection:
         import psycopg2
         from psycopg2.extras import RealDictCursor
 
-        raw = psycopg2.connect(database_url, cursor_factory=RealDictCursor)
+        raw = psycopg2.connect(database_url, cursor_factory=RealDictCursor, **_neon_address(database_url))
         raw.autocommit = True
         return DbConnection(raw, "postgres")
     except ImportError as exc:
@@ -221,3 +249,4 @@ def set_setting(conn: DbConnection, key: str, value: str, actor_person_id: str |
         """,
         (key, value, utc_now_iso(), actor_person_id),
     )
+
