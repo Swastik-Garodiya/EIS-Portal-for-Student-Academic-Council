@@ -1,7 +1,7 @@
 import React from "react";
 import {createRoot} from "react-dom/client";
 import {Assignment} from "./assignment";
-import {MemberSearch, MemberDelete, MemberStatus} from "./members";
+import {MemberSearch, MemberDelete, MemberStatus, MemberForm} from "./members";
 import {SessionList} from "./sessions";
 import {ChapterTask} from "./chapter";
 import {Calendar, DataTable, DropFile, Field, Panels, PasswordForm, PortalForm} from "./views";
@@ -45,6 +45,7 @@ function render(model) {
     case "passwordForm": return <PasswordForm {...props}/>;
     case "assignment": return <Assignment {...props}/>;
     case "dropFile": return <DropFile/>;
+    case "memberForm": return <MemberForm {...props}/>;
     case "memberSearch": return <MemberSearch {...props}/>;
     case "memberDelete": return <MemberDelete {...props}/>;
     case "memberStatus": return <MemberStatus {...props}/>;

@@ -116,7 +116,7 @@ def register_auth_routes(router):
             matches = req.conn.execute(
                 "SELECT person_id FROM persons WHERE lower(email)=? AND is_active=1", (email,)
             ).fetchall()
-            if len(matches) == 1 and email.endswith("@gmail.com") and allowed:
+            if len(matches) == 1 and allowed:
                 pid = matches[0]["person_id"]
                 otp = f"{secrets.randbelow(1000000):06d}"
                 expires = (datetime.now(timezone.utc) + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")

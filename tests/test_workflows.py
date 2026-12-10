@@ -8,6 +8,7 @@ from unittest.mock import patch
 from council_portal.db import get_connection
 from council_portal.security import verify_password
 from council_portal.services.members import save_member
+from council_portal.services.roster_reset import CATALOG_TABLES, RESET_TABLES, reset_roster
 from tests.test_helpers import WSGIClient, make_test_env
 
 
@@ -87,6 +88,73 @@ class PortalWorkflow(unittest.TestCase):
         self.assertNotEqual(updated["password_hash"], "Updated123")
         self.assertTrue(verify_password("Updated123", updated["password_hash"]))
         self.assertFalse(verify_password("Initial123", updated["password_hash"]))
+
+    def test_staff_email_login_and_recovery_without_student_fields(self):
+        _, admin, token = self.member("general_sec")
+        email = "staff.member@school.example"
+        created = admin.post("/members", data=dict(
+            csrf_token=token, role="academic_head", user_id=email, password="Initial123",
+        ))
+        self.assertEqual(created[0], 303)
+        row = self.conn.execute(
+            "SELECT r.grade,r.section FROM role_assignments r JOIN persons p ON p.person_id=r.person_id WHERE p.email=?",
+            (email,),
+        ).fetchone()
+        self.assertIsNone(row["grade"])
+        self.assertIsNone(row["section"])
+        client = WSGIClient(self.app)
+        self.assertEqual(client.post("/login", data=dict(user_id=email.upper(), password="Initial123"))[1]["location"],
+                         "/change-password")
+        with patch("council_portal.web.handlers_auth._send_via_smtp") as send:
+            self.assertEqual(WSGIClient(self.app).post("/forgot-password", data=dict(user_id=email))[0], 303)
+            self.assertEqual(send.call_args.args[1]["recipient_email"], email)
+        student = admin.post("/members", data=dict(
+            csrf_token=token, role="mentor", user_id="student@school.example", password="Initial123",
+        ))
+        self.assertEqual(student[0], 400)
+
+    def test_council_reset_preserves_catalog_and_replaces_logins_atomically(self):
+        _, previous, token = self.member("president")
+        mentor, _, _ = self.member("mentor", 8)
+        base = "/council/curriculum"
+        csv_file = ("test.csv", b"Grade,Subject,Chapter Title,Subtopic\n7,Science,Life,Cells\n")
+        previous.post(base + "/preview", data=dict(csrf_token=token), files={"file": csv_file})
+        preview = self.conn.execute("SELECT token FROM curriculum_previews").fetchone()["token"]
+        previous.post(base + "/import", data=dict(csrf_token=token, token=preview))
+        self.assertEqual(previous.post("/council/mentoring/schedule", data=dict(
+            csrf_token=token, grade=7, section="A", subject="Science", chapter="Life", topic="Cells",
+            mentor=mentor, date="2030-04-01", slot="Assembly", venue="Innovation Lab",
+        ))[0], 303)
+
+        def catalog():
+            return {table: [dict(row) for row in self.conn.execute(f"SELECT * FROM {table}").fetchall()]
+                    for table in CATALOG_TABLES}
+
+        before = catalog()
+        self.assertTrue(all(before.values()))
+        student = dict(user_id="student@school.example", name="Student Official", sr_no="1234",
+                       grade=11, section="A", password="Initial123")
+        staff = dict(user_id="staff@school.example", name="Staff Official", password="Initial123")
+        with self.assertRaises(RuntimeError):
+            reset_roster(self.conn, self.cfg, student, staff, backup=lambda: self.fail_backup())
+        with self.assertRaises(ValueError):
+            reset_roster(self.conn, self.cfg, student, {**staff, "user_id": student["user_id"]})
+        self.assertEqual(previous.get("/activity")[0], 200)
+        self.assertEqual(self.conn.execute("SELECT count(*) AS n FROM mentoring_meetings").fetchone()["n"], 1)
+        reset_roster(self.conn, self.cfg, student, staff)
+        self.assertEqual(catalog(), before)
+        for table in set(RESET_TABLES) - {"persons", "role_assignments"}:
+            self.assertEqual(self.conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"], 0, table)
+        rows = self.conn.execute("SELECT email FROM persons ORDER BY email").fetchall()
+        self.assertEqual([row["email"] for row in rows], [staff["user_id"], student["user_id"]])
+        self.assertEqual(previous.get("/activity")[1]["location"], "/login")
+        for account in (student, staff):
+            login = WSGIClient(self.app).post("/login", data=dict(user_id=account["user_id"], password=account["password"]))
+            self.assertEqual(login[1]["location"], "/change-password")
+
+    @staticmethod
+    def fail_backup():
+        raise RuntimeError("backup failed")
 
     def test_member_admin_and_otp(self):
         anon = WSGIClient(self.app)

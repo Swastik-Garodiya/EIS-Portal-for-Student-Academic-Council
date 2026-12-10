@@ -7,6 +7,8 @@ import logging
 import os
 import shutil
 import threading
+import sys
+from getpass import getpass
 from datetime import datetime, timezone
 from pathlib import Path
 from socketserver import ThreadingMixIn
@@ -20,6 +22,8 @@ class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
 from council_portal.config import PortalConfig
 from council_portal.db import apply_migrations, get_connection, transaction
 from council_portal.services.members import save_member
+from council_portal.services.roster_reset import reset_roster, reset_summary
+from council_portal.security import normalize_email
 from council_portal.services.fixtures import clean_fixtures
 from council_portal.services import storage
 from council_portal.services.auth_service import reset_member_password
@@ -82,10 +86,10 @@ def cmd_worker(config: PortalConfig) -> None:
         conn.close()
 
 
-def cmd_backup(config: PortalConfig, dest_dir: Path) -> None:
-    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+def cmd_backup(config: PortalConfig, dest_dir: Path) -> Path:
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     snap = dest_dir / f"eurotools_snapshot_{ts}"
-    snap.mkdir(parents=True, exist_ok=True)
+    snap.mkdir(mode=0o700, parents=True, exist_ok=False)
     if config.is_postgres:
         import subprocess
 
@@ -93,10 +97,60 @@ def cmd_backup(config: PortalConfig, dest_dir: Path) -> None:
         pg_dump_bin = shutil.which("pg_dump")
         if not pg_dump_bin:
             raise SystemExit("PostgreSQL backup requires 'pg_dump' on PATH.")
-        subprocess.run([pg_dump_bin, "-Fc", "-f", str(dump_file), config.database_url], check=True)
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+        options = conninfo_to_dict(config.database_url)
+        backup_env = os.environ.copy()
+        if "password" in options:
+            backup_env["PGPASSWORD"] = options.pop("password")
+        subprocess.run(
+            [pg_dump_bin, "-Fc", "-f", str(dump_file), "--dbname", make_conninfo(**options)],
+            check=True, env=backup_env, umask=0o077,
+        )
     elif config.db_path.exists():
         shutil.copy2(config.db_path, snap / config.db_path.name)
+    else:
+        raise SystemExit("The configured SQLite database does not exist.")
     print(f"Snapshot created at: {snap}")
+    return snap
+
+
+def cmd_reset_council(config: PortalConfig, args) -> None:
+    if not config.is_postgres:
+        raise SystemExit("Council reset requires the live PostgreSQL service configuration.")
+    student = dict(user_id=normalize_email(args.student_email), name=args.student_name.strip(),
+                   sr_no=args.student_sr.strip(), grade=args.student_grade, section=args.student_section)
+    staff = dict(user_id=normalize_email(args.staff_email), name=args.staff_name.strip())
+    if student["user_id"] == staff["user_id"] or not student["name"] or not student["sr_no"]:
+        raise SystemExit("Provide two different emails, the student's name, and the student's SR Number.")
+    from psycopg.conninfo import conninfo_to_dict
+
+    target = conninfo_to_dict(config.database_url)
+    print(f"Database: {target.get('host', 'default host')}/{target.get('dbname', 'default database')}")
+    conn = get_connection(config)
+    try:
+        print("Current rows:", reset_summary(conn))
+        print("Replacement accounts:", student["user_id"], "and", staff["user_id"])
+        if not args.apply:
+            print("Preview only. Add --apply to confirm and run the reset.")
+            return
+        if not sys.stdin.isatty():
+            raise SystemExit("Run this reset from an interactive SSH terminal.")
+        print("This clears the roster, activity, assignments and import history. Curriculum catalog rows remain.")
+        if input("Type RESET COUNCIL to continue: ") != "RESET COUNCIL":
+            raise SystemExit("Reset cancelled.")
+        for member in (student, staff):
+            password = getpass(f"Initial password for {member['user_id']}: ")
+            if len(password) < 6 or password != getpass("Confirm initial password: "):
+                raise SystemExit("Passwords must match and be at least six characters.")
+            member["password"] = password
+        result = reset_roster(
+            conn, config, student, staff,
+            backup=lambda: cmd_backup(config, Path(args.backup_dir).expanduser()),
+        )
+        print("Reset complete:", result)
+    finally:
+        conn.close()
 
 
 def cmd_reset_senior(config: PortalConfig, target_council_id: str, new_password: str) -> None:
@@ -174,8 +228,19 @@ def main() -> None:
     sub.add_parser("cleanup-storage", help="Delete orphaned objects belonging to this portal database")
 
     create = sub.add_parser("create-user", help="Create a council member with an initial password")
-    for option in ("role", "sr-no", "user-id", "name", "grade", "section", "password"):
+    for option in ("role", "user-id", "password"):
         create.add_argument("--" + option, required=True)
+    for option in ("sr-no", "name", "grade", "section"):
+        create.add_argument("--" + option, default="")
+
+    reset = sub.add_parser("reset-council", help="Replace the roster and clear activity while preserving the curriculum")
+    for option in ("student-email", "student-name", "student-sr", "staff-email"):
+        reset.add_argument("--" + option, required=True)
+    reset.add_argument("--student-grade", required=True, type=int, choices=range(6, 13))
+    reset.add_argument("--student-section", required=True, choices=("A", "B", "C", "D"))
+    reset.add_argument("--staff-name", default="")
+    reset.add_argument("--backup-dir", default="~/council-backups")
+    reset.add_argument("--apply", action="store_true")
     sub.add_parser("clean-fixtures", help="Remove historical fixture accounts and their dependent work")
 
     sub.add_parser("worker", help="Process pending Gmail outbox events once")
@@ -230,6 +295,8 @@ def main() -> None:
         cmd_worker(cfg)
     elif args.command == "backup":
         cmd_backup(cfg, Path(args.dest))
+    elif args.command == "reset-council":
+        cmd_reset_council(cfg, args)
     elif args.command == "reset-senior":
         cmd_reset_senior(cfg, args.user_id, args.password)
     elif args.command == "serve":

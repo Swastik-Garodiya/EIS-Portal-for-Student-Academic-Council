@@ -1,5 +1,5 @@
 import React, {useRef, useState} from "react";
-import {PortalForm} from "./views";
+import {Hidden, PortalForm} from "./views";
 
 function matchRank(member, query) {
   const fields = [member.sr, member.name, member.email, member.role].map(value => value.toLowerCase());
@@ -17,7 +17,7 @@ export function MemberSearch({members, mode, query}) {
   function list(rows, className) {
     return <ul className={className}>{rows.map(member => <li key={member.id}>
       <a href={"/members?" + new URLSearchParams({panel: mode, member: member.id})}>
-        <strong>{member.name}</strong><span>{member.sr} · {member.role} · {member.grade} {member.section}</span>
+        <strong>{member.name}</strong><span>{member.staff ? "Staff · " + member.role : [member.sr, member.role, member.grade + " " + member.section].join(" · ")}</span>
       </a>
     </li>)}</ul>;
   }
@@ -44,8 +44,8 @@ export function MemberStatus({active}) {
 export function MemberDelete({member, roles, token, canDelete}) {
   const dialog = useRef(null);
   const details = [
-    ["Full Name", member.name], ["SR Number", member.sr], ["User ID", member.email],
-    ["Class & Section", member.grade + " " + member.section], ["Council Posts", roles.join(", ")],
+    ["Full Name", member.name], ["User ID", member.email], ["Council Posts", roles.join(", ")],
+    ...(member.staff ? [] : [["SR Number", member.sr], ["Class & Section", member.grade + " " + member.section]]),
   ];
   return <section className="card">
     <h3>{member.name}</h3>
@@ -65,4 +65,36 @@ export function MemberDelete({member, roles, token, canDelete}) {
       </div>
     </dialog>
   </section>;
+}
+
+
+export function MemberForm({member, token, grades, sections, roles}) {
+  const [role, setRole] = useState(member?.role_code || "");
+  const staff = roles.find(post => post.id === role)?.staff;
+  return <PortalForm path="/members" token={token} submit={member ? "Update Member" : "Add Member"}>
+    {member && <>
+      <Hidden name="person_id" value={member.person_id}/>
+      <Hidden name="assignment_id" value={member.assignment_id}/>
+    </>}
+    <label>Post<select name="role" value={role} onChange={event => setRole(event.target.value)} required>
+      <option value="">Choose a post</option>
+      {roles.map(post => <option key={post.id} value={post.id}>{post.label}</option>)}
+    </select></label>
+    <label>Email<input name="user_id" type="email" defaultValue={member?.email} required/></label>
+    {!staff && <>
+      <label>SR Number<input name="sr_no" defaultValue={member?.sr_number} required/></label>
+      <label>Full Name<input name="name" defaultValue={member?.full_name} required/></label>
+      <label>Grade<select name="grade" defaultValue={member?.grade ?? ""} required>
+        <option value="">Choose a grade</option>
+        {grades.map(grade => <option key={grade}>{grade}</option>)}
+      </select></label>
+      <label>Section<select name="section" defaultValue={member?.section ?? ""} required>
+        <option value="">Choose a section</option>
+        {sections.map(section => <option key={section}>{section}</option>)}
+      </select></label>
+    </>}
+    <label>{member ? "Reset Password (optional)" : "Initial Password"}
+      <input name="password" type="password" autoComplete="new-password" minLength={6} required={!member}/>
+    </label>
+  </PortalForm>;
 }

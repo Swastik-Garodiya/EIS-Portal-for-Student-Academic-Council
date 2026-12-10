@@ -3,12 +3,12 @@ import io
 from datetime import timedelta
 from urllib.parse import urlencode
 
-from council_portal.config import ALL_GRADES, DEFAULT_SECTIONS, ROLE_DEFINITIONS, TIMETABLE_SLOTS
+from council_portal.config import ALL_GRADES, DEFAULT_SECTIONS, ROLE_DEFINITIONS, STAFF_ROLES, TIMETABLE_SLOTS
 from council_portal.db import utc_now_iso
 from council_portal.domain import now_ist, validate_date_iso, week_monday
 from council_portal.services.members import deactivate_member, save_member
 from council_portal.services.reporting_service import CELLS, events, mentoring_status, review
-from council_portal.web.templates import component, element, field, form, hidden, panels, render_page, role_label, table
+from council_portal.web.templates import component, element, panels, render_page, role_label, table
 from council_portal.web.router import Response
 
 
@@ -136,40 +136,22 @@ def register_ops_routes(router):
         ]
 
         def member_form(row=None):
-            v = row or {}
-            inputs = [
-                field(label, k, t, value=v.get(col, ""))
-                for label, k, t, col in [
-                    ("SR Number", "sr_no", "text", "sr_number"),
-                    ("User ID", "user_id", "email", "email"),
-                    ("Full Name", "name", "text", "full_name"),
-                ]
-            ]
-            inputs += field(
-                "Post",
-                "role",
-                choices=[(k, i["label"]) for k, i in ROLE_DEFINITIONS.items()],
-                value=v.get("role_code"),
-            )
-            inputs += field("Grade", "grade", choices=ALL_GRADES, value=v.get("grade")) + field(
-                "Section", "section", choices=DEFAULT_SECTIONS, value=v.get("section")
-            )
-            inputs += field(
-                "Reset Password (optional)" if row else "Initial Password",
-                "password",
-                "password",
-                required=not row,
-            )
-            if row:
-                inputs += [hidden(k, v[k]) for k in ("person_id", "assignment_id")]
-            return form(req, "/members", inputs, "Update Member" if row else "Add Member")
+            return component("memberForm", dict(
+                member=row, token=req.ctx.csrf_token, grades=ALL_GRADES, sections=DEFAULT_SECTIONS,
+                roles=[dict(id=k, label=r["label"], staff=k in STAFF_ROLES) for k, r in ROLE_DEFINITIONS.items()],
+            ))
+
+        for row in rows:
+            row["staff"] = row["role_code"] in STAFF_ROLES
+            if row["staff"]:
+                row.update(sr_number="", grade=None, section=None)
 
         mode = req.query_one("panel")
         chosen = next((r for r in rows if r["assignment_id"] == req.query_one("member")), None)
         directory_rows = [
             dict(id=r["assignment_id"], name=r["full_name"], sr=r["sr_number"], email=r["email"],
                  role=role_label(r["role_code"]), grade=r["grade"], section=r["section"],
-                 active=bool(r["signed_in"]), person=r["person_id"])
+                 active=bool(r["signed_in"]), person=r["person_id"], staff=r["staff"])
             for r in rows
         ]
         update = component("memberSearch", dict(members=directory_rows, mode="update",
@@ -204,10 +186,10 @@ def register_ops_routes(router):
             }.get(r["role_code"], "Core Team")
             groups[name].append(
                 [r[k] for k in ("sr_number", "full_name", "grade", "section", "email")]
-                + [role_label(r["role_code"]), component("memberStatus", dict(active=bool(r["signed_in"])))]
+                + [role_label(r["role_code"]), "Staff" if r["staff"] else "Student", component("memberStatus", dict(active=bool(r["signed_in"])))]
             )
         directory = element("h3", "Academic Council") + [
-            element("h3", name) + table(["SR Number", "Name", "Class", "Section", "User ID", "Post", "Status"], values)
+            element("h3", name) + table(["SR Number", "Name", "Class", "Section", "User ID", "Post", "Member Type", "Status"], values)
             for name, values in groups.items()
         ]
         selected = {"delete": "Delete Member", "update": "Update Member"}.get(mode, "")
