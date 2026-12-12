@@ -37,11 +37,23 @@ def render_page(
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{esc(title)} &middot; EIS</title><link rel="stylesheet" href="/static/portal.css">'
+            f'<link rel="icon" type="image/png" href="/static/school-logo.png">'
             f'</head><body><div id="portal"></div><noscript>Enable JavaScript to use the portal.</noscript>'
             f'<script type="application/json" id="page-data">{payload}</script>'
             f'<script defer src="/static/portal.js"></script></body></html>')
 
 
+<<<<<<< HEAD
+=======
+def element(tag, *children, **props):
+    return component("element", dict(tag=tag, props=props, children=children))
+
+
+def hidden(name, value):
+    return element("input", type="hidden", name=name, defaultValue=value)
+
+
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 def field(label, name, kind="text", choices=None, value="", required=True):
     options = None if choices is None else [
         choice if isinstance(choice, tuple) else (choice, choice) for choice in choices
@@ -51,12 +63,21 @@ def field(label, name, kind="text", choices=None, value="", required=True):
 
 
 def component(name, props):
+<<<<<<< HEAD
     return [dict(view=name, **props)]
+=======
+    return [dict(view=name, props=props)]
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
 
-def form(req, path, fields, submit):
+def form(req, path, fields, submit, **props):
     return component("form", dict(path=path, fields=fields, submit=submit,
-                                  token=req.ctx.csrf_token if req.ctx else None))
+                                  token=req.ctx.csrf_token if req.ctx else None, **props))
+
+
+def assignment(req, path, role, grades, submit, **props):
+    return component("assignment", dict(path=path, role=role, grades=grades, submit=submit,
+                                        token=req.ctx.csrf_token, **props))
 
 
 def panels(items, selected=""):

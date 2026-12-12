@@ -208,12 +208,23 @@ class PortalWorkflow(unittest.TestCase):
                 path + "/preview", data=dict(csrf_token=csrf), files={"file": ("sample.csv", data)}
             )
 
+<<<<<<< HEAD
         self.assertIn("Use the right columns.", preview(b"Book,Grade\n")[2])
         for _ in range(2):
             html = preview(b"grade, Subject ,chapter_name,subtopic\n7,Science,Life,Cells\n")[2]
             page_data = json.loads(re.search(r'id="page-data">(.*?)</script>', html)[1])
             form = next(view for view in page_data["body"] if view["view"] == "form")
             key = next(field["value"] for field in form["fields"] if field["name"] == "token")
+=======
+        status, _, error_page = preview(b"Book,Grade\n")
+        self.assertEqual(status, 400)
+        self.assertIn("Use the right columns.", error_page)
+        for _ in range(2):
+            html = preview(b"grade, Subject ,chapter_name,subtopic\n7,Science,Life,Cells\n")[2]
+            page_data = json.loads(re.search(r'id="page-data">(.*?)</script>', html)[1])
+            form_model = next(node["props"] for node in page_data["body"] if node["view"] == "form")
+            key = form_model["fields"][0]["props"]["props"]["defaultValue"]
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
             self.assertEqual(admin.post(path + "/import", data=dict(csrf_token=csrf, token=key))[0], 303)
         self.assertEqual(
             self.conn.execute("SELECT count(*) AS n FROM curriculum_concepts").fetchone()["n"], 1

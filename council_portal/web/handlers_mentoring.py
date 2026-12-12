@@ -9,7 +9,11 @@ from council_portal.services.scheduling import candidates, require_candidate
 from council_portal.services.mentoring_service import _check_meeting_conflicts, mark_meeting_done
 from council_portal.services.mail_service import enqueue_mail_events
 from council_portal.services.auth_service import record_activity
+<<<<<<< HEAD
 from council_portal.web.templates import component, field, form, panels, table
+=======
+from council_portal.web.templates import assignment, element, field, form, panels, table
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 from council_portal.web.handlers_ops import page, require, week_grid
 from council_portal.web.router import Response
 
@@ -17,7 +21,12 @@ BASE = "/council/mentoring"
 
 
 def questions(items):
+<<<<<<< HEAD
     return component("questions", dict(items=list(items)))
+=======
+    return [element("label", q, element("textarea", name=f"answer{i}", required=True))
+            for i, q in enumerate(items)]
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
 
 def answers(req, items):
@@ -27,16 +36,10 @@ def answers(req, items):
     return json.dumps(result, ensure_ascii=False)
 
 
-def schedule_fields(role, grades):
-    return (
-        field("Grade", "grade", choices=grades)
-        + field("Section", "section", choices=DEFAULT_SECTIONS)
-        + field("Subject", "subject")
-        + field("Date", "date", "date", value=now_ist().date().isoformat())
-        + field("Period", "slot", choices=TIMETABLE_SLOTS if role == "mentor" else TIMETABLE_SLOTS[1:-1])
-        + field("Venue", "venue", choices=DEFAULT_VENUES)
-        + field("Student Mentor" if role == "mentor" else "Academic Analyst", role, choices=[])
-    )
+def schedule_form(req, path, role, grades, title, **props):
+    return assignment(req, path, role, grades, title, sections=DEFAULT_SECTIONS,
+                      slots=TIMETABLE_SLOTS if role == "mentor" else TIMETABLE_SLOTS[1:-1],
+                      venues=DEFAULT_VENUES, today=now_ist().date().isoformat(), **props)
 
 
 def notify(req, pid, identifier, label, link, date, details):
@@ -111,7 +114,11 @@ def register_mentoring_routes(router):
         ).fetchall()
         detail = []
         for f in feedback:
+<<<<<<< HEAD
             detail += component("subheading", dict(text=f"{f['meeting_date']} · {f['subject']} · {f['section']}"))
+=======
+            detail += element("h3", f"{f['meeting_date']} · {f['subject']} · {f['section']}")
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
             if (
                 f["status"] == "pending"
                 and req.ctx.has_role("class_rep")
@@ -127,10 +134,17 @@ def register_mentoring_routes(router):
                 detail += (
                     table(["Question", "Answer"], feedback_answers(f).items())
                     if f["status"] == "submitted"
+<<<<<<< HEAD
                     else component("notice", dict(text="Pending"))
                 )
         if manager or req.ctx.has_role("class_rep"):
             parts.append(("Session Feedbacks", detail or component("notice", dict(text="No feedback yet."))))
+=======
+                    else element("p", "Pending")
+                )
+        if manager or req.ctx.has_role("class_rep"):
+            parts.append(("Session Feedbacks", detail or element("p", "No feedback yet.")))
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
         rows = req.conn.execute(
             "SELECT grade,subject,chapter_topic,difficulty,status FROM mentoring_requests WHERE academic_year=? AND (originating_person_id=? OR ?=1) ORDER BY created_at DESC",
             (req.config.academic_year, req.ctx.person_id, int(manager)),
@@ -153,6 +167,7 @@ def register_mentoring_routes(router):
                 WHERE academic_year=? AND concern_kind='mentoring' AND status IN ('open','claimed') ORDER BY created_at""",
                 (req.config.academic_year,),
             ).fetchall()
+<<<<<<< HEAD
             request_field = component("requests", dict(items=[dict(id=r["request_id"], grade=r["grade"],
                 subject=r["subject"], topic=r["chapter_topic"], section=next(iter(json.loads(r["sections_json"])), "A"),
                 attendees=", ".join(json.loads(r["attendee_names_json"]))) for r in requests]))
@@ -172,6 +187,18 @@ def register_mentoring_routes(router):
                 )
             )
         body = panels(parts) + component("subheading", dict(text="Weekly Timetable")) + week_grid(req, "student_support")
+=======
+            submitted = [
+                dict(id=r["request_id"], grade=r["grade"], subject=r["subject"],
+                     topic=r["chapter_topic"], section=next(iter(json.loads(r["sections_json"])), "A"),
+                     attendees=", ".join(json.loads(r["attendee_names_json"])))
+                for r in requests
+            ]
+            parts.append(("Schedule Session", schedule_form(
+                req, BASE + "/schedule", "mentor", ALL_GRADES, "Schedule Session", requests=submitted,
+            )))
+        body = panels(parts) + element("h2", "Weekly Timetable") + week_grid(req, "student_support")
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
         return page(req, "Student Support", body)
 
     @router.post(BASE + "/feedback/{id}")

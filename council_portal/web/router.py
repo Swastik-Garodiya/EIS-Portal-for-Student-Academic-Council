@@ -260,6 +260,14 @@ class Router:
         start_response(resp.status, out_headers)
         return [resp.body]
 
+    def _error_page(self, req, status, message="", *, back=False):
+        from council_portal.web.templates import component, render_page
+
+        title = "Validation Error" if back else status
+        body = component("error", dict(title=title, message=message, back=back,
+                                       home=req.ctx is None))
+        return Response.html(render_page(title=title, body=body, ctx=req.ctx), status=status)
+
     def _dispatch(self, req: Request) -> Response:
         for route_method, regex, handler, require_auth, check_csrf in self.routes:
             if route_method != req.method:
@@ -283,7 +291,11 @@ class Router:
                     if (req.path == prefix or req.path.startswith(prefix + "/")) and not (
                         req.ctx.role_codes & roles
                     ):
+<<<<<<< HEAD
                         return Response.html(error_page("403 Forbidden", "Access restricted."), status="403 Forbidden")
+=======
+                        return self._error_page(req, "403 Forbidden")
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
             if check_csrf and req.ctx is not None:
                 token = ""
@@ -292,15 +304,20 @@ class Router:
                 else:
                     token = req.form_one("csrf_token", "")
                 if token != req.ctx.csrf_token:
+<<<<<<< HEAD
                     return Response.html(
                         error_page("403 Forbidden", "Invalid or missing CSRF token."), status="403 Forbidden"
                     )
+=======
+                    return self._error_page(req, "403 Forbidden", "Invalid or missing CSRF token.")
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
             try:
                 return handler(req)
             except PermissionError as exc:
                 if req.headers.get("content-type", "").startswith("application/json"):
                     return Response.json({"error": str(exc)}, status="403 Forbidden")
+<<<<<<< HEAD
                 return Response.html(
                     error_page("403 Forbidden", str(exc)),
                     status="403 Forbidden",
@@ -316,3 +333,12 @@ class Router:
         return Response.html(
             error_page("404 Not Found", "Page not found."), status="404 Not Found"
         )
+=======
+                return self._error_page(req, "403 Forbidden", str(exc))
+            except ValueError as exc:
+                if req.headers.get("content-type", "").startswith("application/json"):
+                    return Response.json({"error": str(exc)}, status="400 Bad Request")
+                return self._error_page(req, "400 Bad Request", str(exc), back=True)
+
+        return self._error_page(req, "404 Not Found", "Page not found.")
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577

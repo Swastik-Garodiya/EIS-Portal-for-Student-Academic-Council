@@ -75,50 +75,100 @@ def commit_preview(req, token):
         ).fetchone()
         if not preview:
             raise ValueError("Preview the file again.")
-        for grade, subject, chapter, concept in json.loads(preview["rows_json"]):
-            books = conn.execute(
-                "SELECT book_id FROM curriculum_books WHERE academic_year=? AND grade=? AND lower(subject)=lower(?) ORDER BY book_id",
-                (year, grade, subject),
-            ).fetchall()
-            if not books:
+
+        rows = json.loads(preview["rows_json"])
+
+        book_map: dict[tuple[int, str], str] = {}
+        for r in conn.execute(
+            "SELECT book_id, grade, subject FROM curriculum_books WHERE academic_year=? ORDER BY book_id",
+            (year,),
+        ).fetchall():
+            book_map.setdefault((int(r["grade"]), r["subject"].lower()), r["book_id"])
+
+        chapter_lookup: dict[tuple[int, str, str], list[str]] = {}
+        max_chapter_order: dict[str, int] = {}
+        for r in conn.execute(
+            """SELECT c.chapter_id, c.book_id, b.grade, b.subject, c.chapter_title, c.chapter_order
+            FROM curriculum_chapters c JOIN curriculum_books b ON b.book_id=c.book_id
+            WHERE b.academic_year=?""",
+            (year,),
+        ).fetchall():
+            chapter_lookup.setdefault(
+                (int(r["grade"]), r["subject"].lower(), r["chapter_title"].lower()), []
+            ).append(r["chapter_id"])
+            bid_existing = r["book_id"]
+            order_val = int(r["chapter_order"])
+            if order_val > max_chapter_order.get(bid_existing, 0):
+                max_chapter_order[bid_existing] = order_val
+
+        existing_concepts: set[tuple[str, str]] = set()
+        max_concept_order: dict[str, int] = {}
+        for r in conn.execute(
+            """SELECT k.chapter_id, k.concept_title, k.concept_order
+            FROM curriculum_concepts k
+            JOIN curriculum_chapters c ON c.chapter_id=k.chapter_id
+            JOIN curriculum_books b ON b.book_id=c.book_id
+            WHERE b.academic_year=?""",
+            (year,),
+        ).fetchall():
+            cid_existing = r["chapter_id"]
+            existing_concepts.add((cid_existing, r["concept_title"].lower()))
+            order_val = int(r["concept_order"])
+            if order_val > max_concept_order.get(cid_existing, 0):
+                max_concept_order[cid_existing] = order_val
+
+        new_books: list[tuple[str, str, int, str, str, str, str]] = []
+        new_chapters: list[tuple[str, str, int, str, str, str]] = []
+        new_concepts: list[tuple[str, str, int, str, str, str]] = []
+
+        for grade, subject, chapter, concept in rows:
+            grade_int = int(grade)
+            bkey = (grade_int, subject.lower())
+            bid = book_map.get(bkey)
+            if bid is None:
                 bid = uuid4().hex
-                conn.execute(
-                    "INSERT INTO curriculum_books(book_id,academic_year,grade,subject,book_or_part,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
-                    (bid, year, grade, subject, subject, now, now),
-                )
+                book_map[bkey] = bid
+                new_books.append((bid, year, grade_int, subject, subject, now, now))
                 summary["subjects_added"] += 1
-            else:
-                bid = books[0]["book_id"]
-            chapters = conn.execute(
-                """SELECT c.chapter_id FROM curriculum_chapters c JOIN curriculum_books b ON b.book_id=c.book_id
-                WHERE b.academic_year=? AND b.grade=? AND lower(b.subject)=lower(?) AND lower(c.chapter_title)=lower(?)""",
-                (year, grade, subject, chapter),
-            ).fetchall()
-            if len(chapters) > 1:
+
+            ckey = (grade_int, subject.lower(), chapter.lower())
+            cids = chapter_lookup.get(ckey, [])
+            if len(cids) > 1:
                 raise ValueError("This chapter title matches multiple books. Use a distinct chapter title.")
-            if chapters:
-                cid = chapters[0]["chapter_id"]
+            if cids:
+                cid = cids[0]
             else:
                 cid = uuid4().hex
-                conn.execute(
-                    """INSERT INTO curriculum_chapters(chapter_id,book_id,chapter_order,chapter_title,created_at,updated_at)
-                    SELECT ?,?,coalesce(max(chapter_order),0)+1,?,?,? FROM curriculum_chapters WHERE book_id=?""",
-                    (cid, bid, chapter, now, now, bid),
-                )
+                c_order = max_chapter_order.get(bid, 0) + 1
+                max_chapter_order[bid] = c_order
+                chapter_lookup[ckey] = [cid]
+                new_chapters.append((cid, bid, c_order, chapter, now, now))
                 created.add(cid)
                 summary["chapters_added"] += 1
-            if not conn.execute(
-                "SELECT concept_id FROM curriculum_concepts WHERE chapter_id=? AND lower(concept_title)=lower(?)",
-                (cid, concept),
-            ).fetchone():
-                conn.execute(
-                    """INSERT INTO curriculum_concepts(concept_id,chapter_id,concept_order,concept_title,created_at,updated_at)
-                    SELECT ?,?,coalesce(max(concept_order),0)+1,?,?,? FROM curriculum_concepts WHERE chapter_id=?""",
-                    (uuid4().hex, cid, concept, now, now, cid),
-                )
+
+            kkey = (cid, concept.lower())
+            if kkey not in existing_concepts:
+                existing_concepts.add(kkey)
+                k_order = max_concept_order.get(cid, 0) + 1
+                max_concept_order[cid] = k_order
+                new_concepts.append((uuid4().hex, cid, k_order, concept, now, now))
                 summary["subtopics_added"] += 1
                 if cid not in created:
                     extended.add(cid)
+
+        conn.executemany(
+            "INSERT INTO curriculum_books(book_id,academic_year,grade,subject,book_or_part,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+            new_books,
+        )
+        conn.executemany(
+            "INSERT INTO curriculum_chapters(chapter_id,book_id,chapter_order,chapter_title,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+            new_chapters,
+        )
+        conn.executemany(
+            "INSERT INTO curriculum_concepts(concept_id,chapter_id,concept_order,concept_title,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+            new_concepts,
+        )
+
         summary["chapters_updated"] = len(extended)
         conn.execute(
             "INSERT INTO curriculum_import_runs VALUES (?,?,?,?,?,?)",

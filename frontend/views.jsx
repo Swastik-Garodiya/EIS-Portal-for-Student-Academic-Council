@@ -26,3 +26,62 @@ export function Panels({items, selected, render}) {
       <h2>{name}</h2>{render(body)}</section>
   )}</>;
 }
+
+export function Hidden({name, value}) {
+  return <input type="hidden" name={name} value={value}/>;
+}
+
+export function PortalForm({children, path, token, submit, fields, method = "post", ...props}) {
+  return <form action={path} method={method} encType={method === "post" ? "multipart/form-data" : undefined} {...props}>
+    {token && <Hidden name="csrf_token" value={token}/>}
+    {children}<button type="submit">{submit}</button>
+  </form>;
+}
+
+export function DropFile() {
+  const input = React.useRef(null);
+  const [over, setOver] = useState(false);
+  return <label className={over ? "drop over" : "drop"}
+    onDragOver={event => { event.preventDefault(); setOver(true); }}
+    onDragLeave={() => setOver(false)}
+    onDrop={event => {
+      event.preventDefault();
+      setOver(false);
+      if (event.dataTransfer.files.length) input.current.files = event.dataTransfer.files;
+    }}>
+    Drop your file here<span className="file-button">Upload from Local Device</span>
+    <input ref={input} type="file" name="file" accept=".xlsx,.xls,.csv" required/>
+  </label>;
+}
+
+function CalendarEvent({event, token}) {
+  const dialog = React.useRef(null);
+  return <>
+    <button type="button" className={"event " + event.cell} onClick={() => dialog.current.showModal()}>
+      {event.subject}<small>{event.member}</small>
+    </button>
+    <dialog ref={dialog}>
+      <h2>{event.title}</h2>
+      <dl>{event.details.map(([label, value]) =>
+        <React.Fragment key={label}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}</dl>
+      {event.complete && <PortalForm path={event.complete} token={token} submit="Mark Session Complete"/>}
+      <PortalForm method="dialog" submit="Close"/>
+    </dialog>
+  </>;
+}
+
+export function Calendar({navigation, filters, days, slots, events, token}) {
+  const links = items => <div className="actions">
+    {items.map(([label, path]) => <a key={label} href={path}>{label}</a>)}
+  </div>;
+  return <>{links(navigation)}{filters.length > 0 && links(filters)}
+    <div className="scroll"><table className="week">
+      <thead><tr><th>Period</th>{days.map(([id, name, date]) =>
+        <th key={id}>{name}<br/>{date}</th>)}</tr></thead>
+      <tbody>{slots.map(slot => <tr key={slot}><th>{slot}</th>{days.map(([id]) =>
+        <td key={id}>{(events[id]?.[slot] || []).map(event =>
+          <CalendarEvent key={event.id} event={event} token={token}/>)}</td>
+      )}</tr>)}</tbody>
+    </table></div>
+  </>;
+}

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import queue
 import sqlite3
+import threading
+import time
 from dataclasses import replace
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -94,9 +97,11 @@ class DbCursor:
 class DbConnection:
     """Unified connection wrapper supporting PostgreSQL (psycopg / psycopg2) and SQLite."""
 
-    def __init__(self, raw_conn: Any, dialect: str) -> None:
+    def __init__(self, raw_conn: Any, dialect: str, *, _pool: queue.LifoQueue[Any] | None = None) -> None:
         self._raw = raw_conn
         self.dialect = dialect  # 'postgres' or 'sqlite'
+        self._pool = _pool
+        self._closed = False
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> DbCursor:
         if self.dialect == "postgres":
@@ -105,6 +110,17 @@ class DbConnection:
             cur.execute(pg_sql, tuple(params) if params else None)
             return DbCursor(cur)
         return DbCursor(self._raw.execute(sql, tuple(params)))
+
+    def executemany(self, sql: str, params_seq: Sequence[Sequence[Any]]) -> None:
+        rows = [tuple(p) for p in params_seq]
+        if not rows:
+            return
+        if self.dialect == "postgres":
+            pg_sql = translate_sql_for_postgres(sql)
+            cur = self._raw.cursor()
+            cur.executemany(pg_sql, rows)
+            return
+        self._raw.executemany(sql, rows)
 
     def executescript(self, sql: str) -> None:
         if self.dialect == "postgres":
@@ -115,11 +131,67 @@ class DbConnection:
             self._raw.executescript(sql)
 
     def close(self) -> None:
-        self._raw.close()
+        if self._closed:
+            return
+        self._closed = True
+        if self._pool is not None and self.dialect == "postgres":
+            if _is_pg_raw_healthy(self._raw):
+                try:
+                    _reset_pg_raw(self._raw)
+                    self._pool.put_nowait((self._raw, time.monotonic()))
+                    return
+                except Exception:
+                    pass
+        try:
+            self._raw.close()
+        except Exception:
+            pass
 
 
-def _neon_address(database_url):
-    """Resolve only a configured Neon endpoint after local DNS fails."""
+_PG_POOL_MAX_SIZE = 10
+_PG_POOL_MAX_IDLE_SEC = 240.0
+_pg_pools_lock = threading.Lock()
+_pg_pools: dict[str, queue.LifoQueue[tuple[Any, float]]] = {}
+_neon_addr_cache_lock = threading.Lock()
+_neon_addr_cache: dict[str, dict[str, str]] = {}
+
+
+def _get_pg_pool(database_url: str) -> queue.LifoQueue[tuple[Any, float]]:
+    with _pg_pools_lock:
+        pool = _pg_pools.get(database_url)
+        if pool is None:
+            pool = queue.LifoQueue(maxsize=_PG_POOL_MAX_SIZE)
+            _pg_pools[database_url] = pool
+        return pool
+
+
+def _is_pg_raw_healthy(raw: Any) -> bool:
+    if getattr(raw, "closed", False):
+        return False
+    if getattr(raw, "broken", False):
+        return False
+    return True
+
+
+def _reset_pg_raw(raw: Any) -> None:
+    info = getattr(raw, "info", None)
+    if info is not None and getattr(info, "transaction_status", 0) != 0:
+        raw.rollback()
+
+
+def _neon_address(database_url: str) -> dict[str, str]:
+    """Resolve only a configured Neon endpoint after local DNS fails (cached per URL)."""
+    with _neon_addr_cache_lock:
+        cached = _neon_addr_cache.get(database_url)
+    if cached is not None:
+        return cached
+    result = _resolve_neon_address(database_url)
+    with _neon_addr_cache_lock:
+        _neon_addr_cache[database_url] = result
+    return result
+
+
+def _resolve_neon_address(database_url: str) -> dict[str, str]:
     import certifi
     import ipaddress
     import json
@@ -146,13 +218,21 @@ def _neon_address(database_url):
     return {"hostaddr": addresses[0], "sslmode": "verify-full", "sslrootcert": certifi.where()}
 
 
-def _connect_postgres(database_url: str) -> DbConnection:
+def _open_postgres_raw(database_url: str) -> Any:
+    extra = _neon_address(database_url)
     try:
         import psycopg
         from psycopg.rows import dict_row
 
-        raw = psycopg.connect(database_url, autocommit=True, row_factory=dict_row, **_neon_address(database_url))
-        return DbConnection(raw, "postgres")
+        return psycopg.connect(
+            database_url,
+            autocommit=True,
+            row_factory=dict_row,
+            connect_timeout=10,
+            keepalives=1,
+            keepalives_idle=30,
+            **extra,
+        )
     except ImportError:
         pass
 
@@ -160,14 +240,47 @@ def _connect_postgres(database_url: str) -> DbConnection:
         import psycopg2
         from psycopg2.extras import RealDictCursor
 
-        raw = psycopg2.connect(database_url, cursor_factory=RealDictCursor, **_neon_address(database_url))
+        raw = psycopg2.connect(
+            database_url,
+            cursor_factory=RealDictCursor,
+            connect_timeout=10,
+            keepalives=1,
+            keepalives_idle=30,
+            **extra,
+        )
         raw.autocommit = True
-        return DbConnection(raw, "postgres")
+        return raw
     except ImportError as exc:
         raise RuntimeError(
             "PostgreSQL URL is configured, but neither 'psycopg' nor 'psycopg2' is installed. "
             "Install dependencies via: pip install -r requirements.txt"
         ) from exc
+
+
+def _connect_postgres(database_url: str) -> DbConnection:
+    pool = _get_pg_pool(database_url)
+    now = time.monotonic()
+    while True:
+        try:
+            raw, last_used = pool.get_nowait()
+        except queue.Empty:
+            break
+        if now - last_used > _PG_POOL_MAX_IDLE_SEC or not _is_pg_raw_healthy(raw):
+            try:
+                raw.close()
+            except Exception:
+                pass
+            continue
+        try:
+            _reset_pg_raw(raw)
+            return DbConnection(raw, "postgres", _pool=pool)
+        except Exception:
+            try:
+                raw.close()
+            except Exception:
+                pass
+
+    return DbConnection(_open_postgres_raw(database_url), "postgres", _pool=pool)
 
 
 def get_connection(target: PortalConfig | Path) -> DbConnection:

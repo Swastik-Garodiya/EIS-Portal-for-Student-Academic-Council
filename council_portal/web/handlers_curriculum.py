@@ -19,7 +19,11 @@ from council_portal.services.curriculum_service import (
 )
 from council_portal.services.mentoring_service import ConflictError
 from council_portal.web.router import Request, Response, Router
+<<<<<<< HEAD
 from council_portal.web.templates import component, render_page, error_page
+=======
+from council_portal.web.templates import component, element, render_page
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
 
 def register_curriculum_routes(router: Router) -> None:
@@ -50,7 +54,11 @@ def register_curriculum_routes(router: Router) -> None:
             return Response.html(
                 render_page(
                     title="Not Found",
+<<<<<<< HEAD
                     body=component("heading", dict(text="Chapter task not found")),
+=======
+                    body=element("div", element("h1", "Chapter task not found"), className="card"),
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
                     ctx=req.ctx,
                 ),
                 status="404 Not Found",
@@ -84,7 +92,11 @@ def register_curriculum_routes(router: Router) -> None:
             (tid,),
         ).fetchall()
 
+<<<<<<< HEAD
         item_cards = []
+=======
+        cards = []
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
         for it in items:
             vers = req.conn.execute(
                 "SELECT * FROM resource_item_versions WHERE item_id = ? ORDER BY version_num DESC",
@@ -103,6 +115,7 @@ def register_curriculum_routes(router: Router) -> None:
             c_names = [concept_map.get(cid, cid) for cid in cids]
             latest_ver = vers[0] if vers else None
             links = []
+<<<<<<< HEAD
             if latest_ver and latest_ver["external_url"]:
                 links.append(("Open link", latest_ver["external_url"]))
             elif latest_ver and latest_ver["stored_file_path"]:
@@ -116,6 +129,49 @@ def register_curriculum_routes(router: Router) -> None:
         body = component("chapter", dict(task={k: task[k] for k in ("chapter_task_id","grade","subject","chapter_title","book_or_part","curator_name","review_owner_name","status","brief","deadline","required_coverage_note")}, concepts=list(concept_map.items()), items=item_cards,
                          submissions=[{k: r[k] for k in ("submission_id","submission_num","submitted_at","owner_name","claimed_by_person_id")} for r in submissions] if is_sec_or_lead else [], owner=is_owner_curator, reviewer=is_sec_or_lead,
                          scoring=req.config.enable_optional_internal_score))
+=======
+            if latest_ver:
+                if latest_ver["external_url"]:
+                    links.append(dict(label="Open link", path=latest_ver["external_url"], newTab=True))
+                elif latest_ver["stored_file_path"]:
+                    for label, download in (
+                        ("Preview file", False), (f"Open original ({latest_ver['original_filename']})", True),
+                    ):
+                        path = sign_file_access_url(req.config.secret_key, latest_ver["version_id"],
+                                                    req.ctx.person_id, download=download)
+                        links.append(dict(label=label, path=path, newTab=not download))
+
+            cards.append(dict(
+                id=it["item_id"], title=it["title"], status=it["status"], kind=it["item_kind"],
+                version=it["current_version_num"], concepts=c_names, feedback=it["latest_comment"],
+                links=links,
+                versions=[dict(id=v["version_id"], number=v["version_num"], created=v["created_at"][:16],
+                               source=v["original_filename"] or v["external_url"], notes=v["notes"])
+                          for v in vers],
+                decisions=[dict(id=d["decision_id"], version=d["version_num"], decision=d["decision"],
+                                reviewer=d["reviewer_name"], score=d["internal_score"], comment=d["comment"])
+                           for d in decs],
+                canReview=is_sec_or_lead and it["status"] in {"submitted", "changes_requested"},
+                canWithdraw=(is_sec_or_lead and it["status"] == "approved") or (
+                    is_owner_curator and it["status"] not in {"withdrawn", "declined"}),
+                canRevise=is_owner_curator and it["status"] == "changes_requested",
+            ))
+
+        body = component("chapter", dict(
+            id=tid, token=req.ctx.csrf_token, canManage=is_sec_or_lead, isCurator=is_owner_curator,
+            showScore=req.config.enable_optional_internal_score, items=cards,
+            concepts=[(c["concept_id"], c["concept_title"]) for c in concepts],
+            task=dict(grade=task["grade"], subject=task["subject"], title=task["chapter_title"],
+                      book=task["book_or_part"], curator=task["curator_name"], owner=task["review_owner_name"],
+                      status=task["status"], brief=task["brief"], deadline=task["deadline"],
+                      coverage=task["required_coverage_note"]),
+            submissions=[
+                dict(id=s["submission_id"], number=s["submission_num"], submitted=s["submitted_at"][:16],
+                     owner=s["owner_name"], claimed=bool(s["claimed_by_person_id"]))
+                for s in submissions
+            ] if is_sec_or_lead else [],
+        ))
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
         return Response.html(
             render_page(
                 title=task["chapter_title"],
@@ -245,7 +301,13 @@ def register_curriculum_routes(router: Router) -> None:
         vid = req.path_params["version_id"]
         ver = can_access_resource_version(req.conn, req.ctx, vid)
         if not ver or not ver["stored_file_path"]:
+<<<<<<< HEAD
             return Response.html(error_page("404 Not Found", "File not found."), status="404 Not Found")
+=======
+            return Response.html(render_page(title="404 Not Found", ctx=req.ctx,
+                                             body=element("h1", "404 Not Found")),
+                                 status="404 Not Found")
+>>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
         dl = req.query_one("download") == "1"
         if "sig" in req.query or "expires" in req.query:
