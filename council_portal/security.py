@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 import time
 from pathlib import Path
@@ -12,6 +13,19 @@ from urllib.parse import urlencode
 
 from council_portal.config import ALLOWED_UPLOAD_EXTENSIONS, BLOCKED_UPLOAD_EXTENSIONS, MAX_UPLOAD_BYTES
 from council_portal.db import DbConnection
+
+
+def normalize_email(value: str) -> str:
+    email = value.strip().lower()
+    local, separator, domain = email.rpartition("@")
+    labels = domain.split(".")
+    if (not separator or len(email) > 254 or len(local) > 64
+            or not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+", local)
+            or local.startswith(".") or local.endswith(".") or ".." in local
+            or len(labels) < 2
+            or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)):
+        raise ValueError("Enter a valid email address.")
+    return email
 
 
 def hash_password(password: str) -> str:

@@ -1,6 +1,7 @@
 import json
 from datetime import datetime
 from uuid import uuid4
+from urllib.parse import quote
 from council_portal.config import ALL_GRADES, IST
 from council_portal.db import utc_now_iso
 from council_portal.services.catalog import HEADERS, commit_preview, parse_file
@@ -11,11 +12,7 @@ from council_portal.services.curriculum_service import (
 from council_portal.services.scheduling import require_candidate
 from council_portal.web.handlers_ops import page, require
 from council_portal.web.router import Response
-<<<<<<< HEAD
-from council_portal.web.templates import component, error_page, field, form, panels, table
-=======
 from council_portal.web.templates import assignment, component, element, form, hidden, panels, render_page, table
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
 BASE = "/council/curriculum"
 
@@ -31,14 +28,6 @@ def register_resource_home(router):
             WHERE a.academic_year=? AND (t.curator_person_id=? OR ?=1) ORDER BY a.deadline,c.chapter_title""",
             (req.config.academic_year, req.ctx.person_id, int(manager)),
         ).fetchall()
-<<<<<<< HEAD
-        links = component("tasks", dict(items=[dict(row) for row in tasks]))
-        if not manager:
-            return page(req, "Academic Resources", panels([("Assigned Tasks", links)]))
-        assign = field("Grade", "grade", choices=ALL_GRADES) + field("Subject", "subject", choices=[]) + field("Chapter", "chapter", choices=[])
-        assign += component("concepts", {}) + field("Content Curator", "curator", choices=[]) + field("Deadline", "deadline", "date")
-        upload = component("importHelp", {}) + form(req, BASE + "/preview", component("upload", {}), "Preview Import")
-=======
         links = [
             element("p", element("a", f"{r['subject']} · {r['chapter_title']}",
                                  href=f"{BASE}/tasks/{r['chapter_task_id']}"),
@@ -55,7 +44,6 @@ def register_resource_home(router):
             + element("p", element("strong", "Grade　|　Subject　|　Chapter Title　|　Subtopic"))
             + form(req, BASE + "/preview", component("dropFile", {}), "Preview Import")
         )
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
         history = []
         for r in req.conn.execute(
             """SELECT h.imported_at,p.full_name,h.summary_json FROM curriculum_import_runs h JOIN persons p ON p.person_id=h.imported_by_person_id ORDER BY h.imported_at DESC"""
@@ -83,11 +71,7 @@ def register_resource_home(router):
                 [
                     ("Assign Curator", assign),
                     ("Import Curriculum", upload),
-<<<<<<< HEAD
-                    ("Curated Submissions", links),
-=======
                     ("Curated Submissions", links or element("p", "No submissions yet.")),
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
                 ],
                 req.query_one("panel"),
             ),
@@ -141,14 +125,10 @@ def register_resource_home(router):
         try:
             rows = parse_file(*upload)
         except ValueError as exc:
-<<<<<<< HEAD
-            return Response.html(error_page("Import Curriculum", str(exc)), status="400 Bad Request")
-=======
             return Response.html(render_page(title="Import Curriculum", ctx=req.ctx,
                                              body=component("error", dict(title="Import Curriculum",
                                                                           message=str(exc), back=True))),
                                  status="400 Bad Request")
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
         token = uuid4().hex
         req.conn.execute(
             "INSERT INTO curriculum_previews VALUES (?,?,?,?)",
@@ -158,11 +138,7 @@ def register_resource_home(router):
             req,
             "Import Curriculum",
             table(HEADERS, rows)
-<<<<<<< HEAD
-            + form(req, BASE + "/import", component("hidden", dict(name="token", value=token)), "Import"),
-=======
             + form(req, BASE + "/import", hidden("token", token), "Import"),
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
         )
 
     @router.post(BASE + "/import")
@@ -174,5 +150,5 @@ def register_resource_home(router):
     @router.post(BASE + "/items/{id}/delete")
     def delete(req):
         require(req, "resource_sec")
-        delete_resource_item_completely(req.conn, req.config, req.path_params["id"])
-        return Response.redirect(BASE)
+        task_id = delete_resource_item_completely(req.conn, req.path_params["id"])
+        return Response.redirect(f"{BASE}/tasks/{quote(task_id)}?msg=Resource+deleted." if task_id else BASE)

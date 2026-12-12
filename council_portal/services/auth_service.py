@@ -180,8 +180,7 @@ def authenticate_user(
     matches = conn.execute("SELECT * FROM persons WHERE lower(trim(email)) = lower(?)", (cid,)).fetchall()
     person = matches[0] if len(matches) == 1 else None
     if (
-        not cid.lower().endswith("@gmail.com")
-        or not person
+        not person
         or not verify_password(password or "", person["password_hash"])
     ):
         return None, "Invalid User ID or password."

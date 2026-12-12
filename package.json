@@ -1,6 +1,6 @@
 {
   "scripts": {
-    "build": "esbuild frontend/portal.jsx --bundle --minify --legal-comments=linked --outfile=council_portal/static/portal.js"
+    "build": "esbuild frontend/portal.jsx --bundle --minify --legal-comments=linked --outfile=council_portal/static/portal-react.js"
   },
   "dependencies": {
     "@neon/config": "^1.14.18",

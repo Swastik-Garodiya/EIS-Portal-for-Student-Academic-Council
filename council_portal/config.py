@@ -111,6 +111,7 @@ ROLE_DEFINITIONS = {
     "president": {"label": "President", "cell": "Core Team", "is_senior": True},
 }
 
+STAFF_ROLES = {"academic_head"}
 SENIOR_ROLES = {"general_sec", "academic_head", "president"}
 SECRETARY_ROLES = {"student_support_sec", "resource_sec", "research_sec", "general_sec"}
 ALL_GRADES = list(range(6, 13))

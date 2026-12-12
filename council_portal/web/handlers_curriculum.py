@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 import json
 from urllib.parse import quote
 
@@ -19,11 +20,7 @@ from council_portal.services.curriculum_service import (
 )
 from council_portal.services.mentoring_service import ConflictError
 from council_portal.web.router import Request, Response, Router
-<<<<<<< HEAD
-from council_portal.web.templates import component, render_page, error_page
-=======
 from council_portal.web.templates import component, element, render_page
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
 
 def register_curriculum_routes(router: Router) -> None:
@@ -54,11 +51,7 @@ def register_curriculum_routes(router: Router) -> None:
             return Response.html(
                 render_page(
                     title="Not Found",
-<<<<<<< HEAD
-                    body=component("heading", dict(text="Chapter task not found")),
-=======
                     body=element("div", element("h1", "Chapter task not found"), className="card"),
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
                     ctx=req.ctx,
                 ),
                 status="404 Not Found",
@@ -92,44 +85,30 @@ def register_curriculum_routes(router: Router) -> None:
             (tid,),
         ).fetchall()
 
-<<<<<<< HEAD
-        item_cards = []
-=======
-        cards = []
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
-        for it in items:
-            vers = req.conn.execute(
-                "SELECT * FROM resource_item_versions WHERE item_id = ? ORDER BY version_num DESC",
-                (it["item_id"],),
-            ).fetchall()
-            decs = req.conn.execute(
-                """
-                SELECT d.*, p.full_name AS reviewer_name FROM resource_review_decisions d
-                JOIN persons p ON p.person_id = d.reviewer_person_id
-                WHERE d.item_id = ? ORDER BY d.decision_id DESC
-                """,
-                (it["item_id"],),
-            ).fetchall()
+        versions = defaultdict(list)
+        decisions = defaultdict(list)
+        if items:
+            for version in req.conn.execute(
+                """SELECT v.* FROM resource_item_versions v JOIN resource_items i ON i.item_id=v.item_id
+                   WHERE i.chapter_task_id=? ORDER BY v.item_id, v.version_num DESC""", (tid,),
+            ).fetchall():
+                versions[version["item_id"]].append(version)
+            for decision in req.conn.execute(
+                """SELECT d.*,p.full_name AS reviewer_name FROM resource_review_decisions d
+                   JOIN resource_items i ON i.item_id=d.item_id
+                   JOIN persons p ON p.person_id=d.reviewer_person_id
+                   WHERE i.chapter_task_id=? ORDER BY d.item_id,d.decision_id DESC""", (tid,),
+            ).fetchall():
+                decisions[decision["item_id"]].append(decision)
 
+        cards = []
+        for it in items:
+            vers = versions[it["item_id"]]
+            decs = decisions[it["item_id"]]
             cids = json.loads(it["concept_ids_json"] or "[]")
             c_names = [concept_map.get(cid, cid) for cid in cids]
             latest_ver = vers[0] if vers else None
             links = []
-<<<<<<< HEAD
-            if latest_ver and latest_ver["external_url"]:
-                links.append(("Open link", latest_ver["external_url"]))
-            elif latest_ver and latest_ver["stored_file_path"]:
-                for download, label in [(False, "Preview file"), (True, "Open original (" + latest_ver["original_filename"] + ")")]:
-                    links.append((label, sign_file_access_url(req.config.secret_key, latest_ver["version_id"], req.ctx.person_id, download=download)))
-            item_cards.append(dict(id=it["item_id"], title=it["title"], status=it["status"], kind=it["item_kind"],
-                current=it["current_version_num"], comment=it["latest_comment"], concepts=c_names, links=links,
-                versions=[dict(id=v["version_id"], number=v["version_num"], created=str(v["created_at"])[:16],
-                               file=v["original_filename"] or v["external_url"], notes=v["notes"]) for v in vers],
-                decisions=[{k: d[k] for k in ("decision_id","version_num","decision","reviewer_name","internal_score","comment")} for d in decs]))
-        body = component("chapter", dict(task={k: task[k] for k in ("chapter_task_id","grade","subject","chapter_title","book_or_part","curator_name","review_owner_name","status","brief","deadline","required_coverage_note")}, concepts=list(concept_map.items()), items=item_cards,
-                         submissions=[{k: r[k] for k in ("submission_id","submission_num","submitted_at","owner_name","claimed_by_person_id")} for r in submissions] if is_sec_or_lead else [], owner=is_owner_curator, reviewer=is_sec_or_lead,
-                         scoring=req.config.enable_optional_internal_score))
-=======
             if latest_ver:
                 if latest_ver["external_url"]:
                     links.append(dict(label="Open link", path=latest_ver["external_url"], newTab=True))
@@ -171,7 +150,6 @@ def register_curriculum_routes(router: Router) -> None:
                 for s in submissions
             ] if is_sec_or_lead else [],
         ))
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
         return Response.html(
             render_page(
                 title=task["chapter_title"],
@@ -292,8 +270,9 @@ def register_curriculum_routes(router: Router) -> None:
     def remove_version(req):
         if not (req.ctx.is_senior or req.ctx.has_role("resource_sec")):
             raise PermissionError("Only resource reviewers may delete versions.")
-        delete_resource_version(req.conn, req.config, req.path_params["id"])
-        return Response.redirect("/council/curriculum")
+        task_id = delete_resource_version(req.conn, req.path_params["id"])
+        return Response.redirect(f"/council/curriculum/tasks/{quote(task_id)}?msg=Version+deleted."
+                                 if task_id else "/council/curriculum")
 
     @router.get("/council/files/{version_id}")
     def download_private_file(req: Request) -> Response:
@@ -301,13 +280,9 @@ def register_curriculum_routes(router: Router) -> None:
         vid = req.path_params["version_id"]
         ver = can_access_resource_version(req.conn, req.ctx, vid)
         if not ver or not ver["stored_file_path"]:
-<<<<<<< HEAD
-            return Response.html(error_page("404 Not Found", "File not found."), status="404 Not Found")
-=======
             return Response.html(render_page(title="404 Not Found", ctx=req.ctx,
                                              body=element("h1", "404 Not Found")),
                                  status="404 Not Found")
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
         dl = req.query_one("download") == "1"
         if "sig" in req.query or "expires" in req.query:

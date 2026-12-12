@@ -12,7 +12,6 @@ from http import cookies
 from typing import Any, Callable
 from urllib.parse import parse_qs
 
-from council_portal.web.templates import error_page
 from council_portal.config import STATIC_DIR, PortalConfig
 from council_portal.db import DbConnection, get_connection
 from council_portal.services.auth_service import UserContext, resolve_user_context
@@ -27,7 +26,12 @@ class Response:
 
     @classmethod
     def html(cls, html_str: str, status: str = "200 OK") -> "Response":
-        return cls(status=status, body=html_str.encode("utf-8"), content_type="text/html; charset=utf-8")
+        return cls(
+            status=status,
+            body=html_str.encode("utf-8"),
+            content_type="text/html; charset=utf-8",
+            headers=[("Cache-Control", "private, no-store")],
+        )
 
     @classmethod
     def json(cls, data: Any, status: str = "200 OK") -> "Response":
@@ -291,11 +295,7 @@ class Router:
                     if (req.path == prefix or req.path.startswith(prefix + "/")) and not (
                         req.ctx.role_codes & roles
                     ):
-<<<<<<< HEAD
-                        return Response.html(error_page("403 Forbidden", "Access restricted."), status="403 Forbidden")
-=======
                         return self._error_page(req, "403 Forbidden")
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
             if check_csrf and req.ctx is not None:
                 token = ""
@@ -304,36 +304,13 @@ class Router:
                 else:
                     token = req.form_one("csrf_token", "")
                 if token != req.ctx.csrf_token:
-<<<<<<< HEAD
-                    return Response.html(
-                        error_page("403 Forbidden", "Invalid or missing CSRF token."), status="403 Forbidden"
-                    )
-=======
                     return self._error_page(req, "403 Forbidden", "Invalid or missing CSRF token.")
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
 
             try:
                 return handler(req)
             except PermissionError as exc:
                 if req.headers.get("content-type", "").startswith("application/json"):
                     return Response.json({"error": str(exc)}, status="403 Forbidden")
-<<<<<<< HEAD
-                return Response.html(
-                    error_page("403 Forbidden", str(exc)),
-                    status="403 Forbidden",
-                )
-            except ValueError as exc:
-                if req.headers.get("content-type", "").startswith("application/json"):
-                    return Response.json({"error": str(exc)}, status="400 Bad Request")
-                return Response.html(
-                    error_page("400 Bad Request", str(exc)),
-                    status="400 Bad Request",
-                )
-
-        return Response.html(
-            error_page("404 Not Found", "Page not found."), status="404 Not Found"
-        )
-=======
                 return self._error_page(req, "403 Forbidden", str(exc))
             except ValueError as exc:
                 if req.headers.get("content-type", "").startswith("application/json"):
@@ -341,4 +318,3 @@ class Router:
                 return self._error_page(req, "400 Bad Request", str(exc), back=True)
 
         return self._error_page(req, "404 Not Found", "Page not found.")
->>>>>>> 24d81ef6a9def522f30f8669fd1e7e87b43eea20d02aa8f8837bcab6c8861577
