@@ -243,7 +243,7 @@ class PortalWorkflow(unittest.TestCase):
 
     def test_representative_feedback_and_member_update(self):
         _, admin, token = self.member("president")
-        mentor, _, _ = self.member("mentor", 9)
+        mentor, mentor_client, _ = self.member("mentor", 9)
         rep_id, rep, rep_token = self.member("class_rep", 8)
         _, other, other_token = self.member("class_rep", 7, 2)
         base = "/council/mentoring"
@@ -273,7 +273,7 @@ class PortalWorkflow(unittest.TestCase):
         meeting = self.conn.execute("SELECT meeting_id FROM mentoring_meetings").fetchone()["meeting_id"]
         self.assertEqual(admin.post(base + "/done/" + meeting, data={"csrf_token": token})[0], 303)
         task = self.conn.execute("SELECT task_id FROM mentoring_feedback_tasks").fetchone()["task_id"]
-        feedback = {f"answer{i}": "Observed " + str(i) for i in range(4)}
+        feedback = {"rating": "4", **{f"answer{i}": "Observed " + str(i) for i in range(4)}}
         self.assertEqual(
             other.post(base + "/feedback/" + task, data=dict(feedback, csrf_token=other_token))[0], 403
         )
@@ -281,6 +281,15 @@ class PortalWorkflow(unittest.TestCase):
             rep.post(base + "/feedback/" + task, data=dict(feedback, csrf_token=rep_token))[0], 303
         )
         self.assertIn("Observed 3", admin.get("/review/student_support.csv")[2])
+        # The rating shows on the mentor's dashboard and the first session earns a badge.
+        import json, re
+        model = json.loads(re.search(r'id="page-data">(.*?)</script>', mentor_client.get("/activity")[2], re.S).group(1))
+        dash = model["body"][0]["props"]
+        self.assertEqual(dash["rating"]["score"], 4.0)
+        self.assertIn("First Session", [b["name"] for b in dash["badges"] if b["earned"]])
+        rep_dash = json.loads(re.search(r'id="page-data">(.*?)</script>', rep.get("/activity")[2], re.S).group(1))["body"][0]["props"]
+        self.assertIn("Voice of the Class", [b["name"] for b in rep_dash["badges"] if b["earned"]])
+        self.assertGreaterEqual(rep_dash["rating"]["score"], 15)
         post = self.conn.execute(
             "SELECT assignment_id FROM role_assignments WHERE person_id=?", (rep_id,)
         ).fetchone()["assignment_id"]

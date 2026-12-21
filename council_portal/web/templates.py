@@ -2,7 +2,7 @@ import json
 from functools import cache
 from hashlib import sha256
 from html import escape
-from council_portal.config import ROLE_DEFINITIONS, STATIC_DIR
+from council_portal.config import ROLE_DEFINITIONS, SECRETARY_ROLES, STATIC_DIR
 
 CELLS = {
     "/council/mentoring": ("Student Support", {"mentor", "class_rep", "grade_rep", "student_support_sec"}),
@@ -31,12 +31,19 @@ def render_page(
     links = []
     user = None
     if ctx and not ctx.must_change_password:
-        links = [("/activity", "My Activity")]
-        links.extend((path, name) for path, (name, roles) in CELLS.items()
-                     if ctx.is_senior or ctx.role_codes & roles)
-        if ctx.is_senior:
-            links.extend([("/members", "Council Members"), ("/review", "Review")])
-        links.append(("/calendar", "Calendar"))
+        if ctx.locked:
+            links = [("/activity", "Dashboard"), ("/council/initial-tasks", "My Initial Task")]
+            if ctx.has_role("mentor"):
+                links.append(("/council/tutor-test", "Tutor Test"))
+        else:
+            links = [("/activity", "Dashboard"), ("/council/tutor-test", "Tutor Test")]
+            links.extend((path, name) for path, (name, roles) in CELLS.items()
+                         if ctx.is_senior or ctx.role_codes & roles)
+            if ctx.is_senior:
+                links.extend([("/members", "Council Members"), ("/review", "Review")])
+            if ctx.is_senior or ctx.role_codes & SECRETARY_ROLES:
+                links.append(("/access", "Logins & Access"))
+            links.append(("/calendar", "Calendar"))
         user = dict(name=ctx.full_name, role=role_label(ctx.active_role_code),
                     admin=ctx.is_senior, csrf=ctx.csrf_token)
     model = dict(title=title, links=links, user=user, csrf=ctx.csrf_token if ctx else None, body=body,

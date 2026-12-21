@@ -16,6 +16,8 @@ from council_portal.web.handlers_ops import page, require, week_grid
 from council_portal.web.router import Response
 
 BASE = "/council/mentoring"
+RATING_CHOICES = [("", "Choose a rating"), ("5", "5 stars: excellent"), ("4", "4 stars: very helpful"),
+                  ("3", "3 stars: helpful"), ("2", "2 stars: a little helpful"), ("1", "1 star: not helpful")]
 
 
 def questions(items):
@@ -117,12 +119,14 @@ def register_mentoring_routes(router):
                 detail += form(
                     req,
                     BASE + "/feedback/" + f["task_id"],
-                    questions(MENTORING_FEEDBACK_QUESTIONS),
+                    field("How helpful was the session?", "rating", choices=RATING_CHOICES)
+                    + questions(MENTORING_FEEDBACK_QUESTIONS),
                     "Submit Feedback",
                 )
             else:
+                rated = [("Rating", "★" * f["rating"] + f" ({f['rating']} of 5)")] if f["rating"] else []
                 detail += (
-                    table(["Question", "Answer"], feedback_answers(f).items())
+                    table(["Question", "Answer"], [*rated, *feedback_answers(f).items()])
                     if f["status"] == "submitted"
                     else element("p", "Pending")
                 )
@@ -206,9 +210,12 @@ def register_mentoring_routes(router):
     def feedback(req):
         require(req, "class_rep")
         result = answers(req, MENTORING_FEEDBACK_QUESTIONS)
+        rating = req.form_one("rating")
+        if rating not in ("1", "2", "3", "4", "5"):
+            raise ValueError("Choose a star rating for the session.")
         if not req.conn.execute(
-            "UPDATE mentoring_feedback_tasks SET answers_json=?,status='submitted',submitted_at=?,submitted_by_person_id=? WHERE task_id=? AND rep_person_id=? AND status='pending'",
-            (result, utc_now_iso(), req.ctx.person_id, req.path_params["id"], req.ctx.person_id),
+            "UPDATE mentoring_feedback_tasks SET answers_json=?,rating=?,status='submitted',submitted_at=?,submitted_by_person_id=? WHERE task_id=? AND rep_person_id=? AND status='pending'",
+            (result, int(rating), utc_now_iso(), req.ctx.person_id, req.path_params["id"], req.ctx.person_id),
         ).rowcount:
             raise PermissionError("Feedback is restricted to the assigned representative.")
         return Response.redirect(BASE)

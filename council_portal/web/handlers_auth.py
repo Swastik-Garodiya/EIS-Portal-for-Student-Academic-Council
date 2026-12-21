@@ -4,10 +4,11 @@ from datetime import datetime, timedelta, timezone
 
 from council_portal.db import transaction, utc_now_iso
 from council_portal.security import check_rate_limit, hash_password, verify_password
-from council_portal.services.auth_service import authenticate_user, get_my_activity, logout_session
+from council_portal.services.auth_service import authenticate_user, logout_session
 from council_portal.services.mail_service import _send_via_smtp
+from council_portal.web.dashboard import dashboard
 from council_portal.web.router import Response
-from council_portal.web.templates import component, element, field, form, render_page, table
+from council_portal.web.templates import component, element, field, form, render_page
 
 
 def register_auth_routes(router):
@@ -24,17 +25,24 @@ def register_auth_routes(router):
     def login(req):
         if req.ctx:
             return Response.redirect("/activity")
-        msg = element("p", "Enter your User ID and password to log in to the portal.")
+        msg = element("p", "Log in with your User ID and password.", className="muted")
         if req.query_one("reset"):
-            msg += element("p", "Password updated. Log in with your new password.")
-        return screen(
-            req,
-            "Login",
-            field("User ID", "user_id", "email") + field("Password", "password", "password"),
-            "Login",
-            msg,
-            element("a", "Forgot Password?", href="/forgot-password"),
+            msg += element("p", "Password updated. Log in with your new password.", role="status")
+        stickers = [("Mentors", "coral"), ("Curators", "teal"), ("Analysts", "grape"), ("Class Reps", "sun"), ("Grade Reps", "sky")]
+        hero = element(
+            "div",
+            element("p", "EIS · 2026-27", className="login-kicker"),
+            element("h1", "Student", element("br"), "Academic", element("br"), element("span", "Council")),
+            element("p", "Learn it. Share it. Level up together.", className="login-tagline"),
+            element("div", *[element("span", name, className="sticker tint-" + colour) for name, colour in stickers],
+                    className="stickers"),
+            className="login-hero",
         )
+        card = element("section", element("h2", "Hey, welcome back!"), msg,
+                       form(req, req.path, field("User ID", "user_id", "email") + field("Password", "password", "password"),
+                            "Let's go"),
+                       element("a", "Forgot your password?", href="/forgot-password"), className="card login-card")
+        return Response.html(render_page(title="Login", body=element("div", hero, card, className="login"), ctx=req.ctx))
 
     @router.post("/login", require_auth=False)
     def sign_in(req):
@@ -194,13 +202,4 @@ def register_auth_routes(router):
 
     @router.get("/activity")
     def activity(req):
-        rows = get_my_activity(req.conn, req.ctx.person_id)
-        body = element("h1", "My Activity") + (
-            table(
-                ["Date", "Activity", "Status", "Outcome"],
-                ([r["created_at"][:10], r["action_label"], r["current_state"], r["outcome"]] for r in rows),
-            )
-            if rows
-            else element("section", "Your activity will appear here when work is assigned or submitted.", className="card")
-        )
-        return Response.html(render_page(title="My Activity", body=body, ctx=req.ctx))
+        return Response.html(render_page(title="Dashboard", body=dashboard(req), ctx=req.ctx))

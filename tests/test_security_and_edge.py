@@ -20,7 +20,7 @@ class SafetyTests(unittest.TestCase):
         conn.execute(
             "INSERT INTO persons(person_id,council_id,sr_number,full_name,email,password_hash,created_at,updated_at) VALUES ('PER-GS-01','gs.ananya','EIS-2026-0003','Fixture','fixture@example.edu','test','','')"
         )
-        conn.execute("INSERT INTO sessions VALUES ('s','PER-GS-01','token','','')")
+        conn.execute("INSERT INTO sessions(session_id,person_id,csrf_token,created_at,expires_at) VALUES ('s','PER-GS-01','token','','')")
         self.assertEqual(clean_fixtures(conn, cfg), 1)
         self.assertEqual(clean_fixtures(conn, cfg), 0)
         self.assertEqual(apply_migrations(cfg), [])
@@ -80,7 +80,8 @@ class SafetyTests(unittest.TestCase):
             ]
 
         before = catalog()
-        self.assertEqual(apply_migrations(cfg), ["002_council_portal.sql"])
+        self.assertEqual(apply_migrations(cfg), ["002_council_portal.sql", "003_initial_tasks.sql", "004_session_rating.sql",
+                                                 "005_tutor_test.sql", "006_portal_access.sql"])
         self.assertEqual(apply_migrations(cfg), [])
         self.assertEqual(catalog(), before)
         if conn.dialect == "postgres":

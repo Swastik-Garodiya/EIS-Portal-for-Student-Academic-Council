@@ -14,6 +14,7 @@ from urllib.parse import quote, urlencode
 
 from app import create_app
 from council_portal.config import PortalConfig
+from council_portal.db import get_connection, set_setting
 
 
 
@@ -181,4 +182,10 @@ def make_test_env() -> tuple[PortalConfig, Any, _TestEnvGuard]:
         guard = _TestEnvGuard(tmp)
 
     app = create_app(cfg)
+    # Most tests exercise the full portal; tests of the initial-tasks-first lock turn it back on.
+    conn = get_connection(cfg)
+    try:
+        set_setting(conn, "access.initial_tasks_first", "off")
+    finally:
+        conn.close()
     return cfg, app, guard

@@ -102,8 +102,26 @@ class DbConnection:
         self.dialect = dialect  # 'postgres' or 'sqlite'
         self._pool = _pool
         self._closed = False
+        self._memo: dict[Any, Any] = {}
+        self._memo_at = 0.0
+
+    def memo(self, key: Any, load: Any) -> Any:
+        """Short-lived read cache: each round trip to the database costs a lot, so repeated lookups in one
+        request share one query. Any write on this connection, or MEMO_TTL_SEC passing, clears it."""
+        now = time.monotonic()
+        if now - self._memo_at > MEMO_TTL_SEC:
+            self._memo.clear()
+            self._memo_at = now
+        if key not in self._memo:
+            self._memo[key] = load()
+        return self._memo[key]
+
+    def forget(self) -> None:
+        self._memo.clear()
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> DbCursor:
+        if self._memo and not _is_read(sql):
+            self._memo.clear()
         if self.dialect == "postgres":
             pg_sql = translate_sql_for_postgres(sql)
             cur = self._raw.cursor()
@@ -112,6 +130,7 @@ class DbConnection:
         return DbCursor(self._raw.execute(sql, tuple(params)))
 
     def executemany(self, sql: str, params_seq: Sequence[Sequence[Any]]) -> None:
+        self._memo.clear()
         rows = [tuple(p) for p in params_seq]
         if not rows:
             return
@@ -123,6 +142,7 @@ class DbConnection:
         self._raw.executemany(sql, rows)
 
     def executescript(self, sql: str) -> None:
+        self._memo.clear()
         if self.dialect == "postgres":
             for stmt in split_sql_statements(sql):
                 cur = self._raw.cursor()
@@ -150,6 +170,13 @@ class DbConnection:
 
 _PG_POOL_MAX_SIZE = 10
 _PG_POOL_MAX_IDLE_SEC = 240.0
+MEMO_TTL_SEC = 2.0
+
+
+def _is_read(sql: str) -> bool:
+    return sql.lstrip()[:6].upper() == "SELECT"
+
+
 _pg_pools_lock = threading.Lock()
 _pg_pools: dict[str, queue.LifoQueue[tuple[Any, float]]] = {}
 _neon_addr_cache_lock = threading.Lock()
@@ -346,8 +373,9 @@ def apply_migrations(config: PortalConfig) -> list[str]:
 
 
 def get_setting(conn: DbConnection, key: str, default: str = "") -> str:
-    row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
-    return row["value"] if row else default
+    settings = conn.memo("app_settings", lambda: {
+        row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM app_settings").fetchall()})
+    return settings.get(key, default)
 
 
 def set_setting(conn: DbConnection, key: str, value: str, actor_person_id: str | None = None) -> None:

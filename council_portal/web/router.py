@@ -288,6 +288,16 @@ class Router:
             if req.ctx and req.ctx.must_change_password and req.path not in {"/change-password", "/logout"}:
                 return Response.redirect("/change-password")
 
+            if req.ctx and req.ctx.locked:
+                from council_portal.services.access_service import path_allowed_when_locked
+
+                if not path_allowed_when_locked(req.path, req.ctx.role_codes):
+                    if req.method == "GET":
+                        return Response.redirect("/activity?locked=1")
+                    return self._error_page(
+                        req, "403 Forbidden", "This opens once your initial task is checked and your dashboard is unlocked."
+                    )
+
             if req.ctx and not req.ctx.is_senior:
                 from council_portal.web.templates import CELLS
 

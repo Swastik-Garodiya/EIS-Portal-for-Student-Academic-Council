@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from council_portal.services.access_service import is_locked, touch_session
 from council_portal.security import (
     check_rate_limit,
     generate_token,
@@ -33,6 +34,7 @@ class UserContext:
     csrf_token: str
     session_id: str
     must_change_password: bool = False
+    locked: bool = False
 
     @property
     def role_codes(self) -> set[str]:
@@ -210,8 +212,8 @@ def authenticate_user(
     with transaction(conn):
         conn.execute(
             """
-            INSERT INTO sessions (session_id, person_id, csrf_token, created_at, expires_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO sessions (session_id, person_id, csrf_token, created_at, expires_at, last_seen_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 session_id,
@@ -219,6 +221,7 @@ def authenticate_user(
                 csrf_token,
                 now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
             ),
         )
         record_audit(
@@ -283,7 +286,8 @@ def resolve_user_context(
         session_id=session_id,
         must_change_password=bool(person["must_change_password"]),
     )
-
+    touch_session(conn, session_id, sess["last_seen_at"])
+    ctx.locked = is_locked(conn, config.academic_year, ctx)
     return ctx
 
 
