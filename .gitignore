@@ -19,3 +19,4 @@ Thumbs.db
 .vscode/
 .neon
 node_modules/
+/.env.local

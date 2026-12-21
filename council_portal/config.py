@@ -33,6 +33,7 @@ def _load_dotenv(env_path: Path) -> None:
             os.environ[key] = val
 
 
+_load_dotenv(BASE_DIR / ".env.local")
 _load_dotenv(BASE_DIR / ".env")
 
 
