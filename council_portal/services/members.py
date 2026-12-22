@@ -2,24 +2,24 @@ from uuid import uuid4
 
 from council_portal.config import ALL_GRADES, DEFAULT_SECTIONS, ROLE_DEFINITIONS, SENIOR_ROLES, STAFF_ROLES
 from council_portal.db import transaction, utc_now_iso
-from council_portal.security import hash_password, normalize_email
+from council_portal.security import normalize_email
 from council_portal.services.auth_service import load_person_with_roles, record_audit
 
 
 def save_member(
-    conn, config, *, role, user_id, password="", sr_no="", name="", grade="", section="",
+    conn, config, *, role, email, sr_no="", name="", grade="", section="",
     person_id=None, assignment_id=None,
 ):
     with transaction(conn):
         if conn.dialect == "postgres":
             conn.execute("LOCK TABLE persons IN SHARE ROW EXCLUSIVE MODE")
-        return write_member(conn, config, role=role, user_id=user_id, password=password, sr_no=sr_no,
+        return write_member(conn, config, role=role, email=email, sr_no=sr_no,
                             name=name, grade=grade, section=section, person_id=person_id,
                             assignment_id=assignment_id)
 
 
 def write_member(
-    conn, config, *, role, user_id, password="", sr_no="", name="", grade="", section="",
+    conn, config, *, role, email, sr_no="", name="", grade="", section="",
     person_id=None, assignment_id=None,
 ):
     """Create or update an account within the caller's transaction."""
@@ -27,7 +27,7 @@ def write_member(
     role = labels.get(role.strip().lower(), role)
     if role not in ROLE_DEFINITIONS:
         raise ValueError("Choose a council post.")
-    user_id, name = normalize_email(user_id), name.strip()
+    email, name = normalize_email(email), name.strip()
     new = not person_id
     person_id = person_id or uuid4().hex
     if not new:
@@ -41,24 +41,23 @@ def write_member(
     staff = role in STAFF_ROLES
     if staff:
         sr_no, grade, section = "staff:" + person_id, None, None
-        name = name or (user_id if new else old["full_name"])
+        name = name or (email if new else old["full_name"])
     else:
         sr_no, section = sr_no.strip(), section.strip().upper()
         if (not str(grade).isdigit() or int(grade) not in ALL_GRADES or section not in DEFAULT_SECTIONS
                 or not sr_no or sr_no.lower().startswith("staff:") or not name):
             raise ValueError("Enter the student's name, SR Number, grade and section.")
         grade = int(grade)
-    encoded = hash_password(password) if password or new else None
     if conn.execute(
-        "SELECT 1 FROM persons WHERE (lower(email)=? OR council_id=? OR sr_number=?) AND person_id<>?",
-        (user_id, user_id, sr_no, person_id),
+        "SELECT 1 FROM persons WHERE (lower(trim(email))=? OR sr_number=?) AND person_id<>?",
+        (email, sr_no, person_id),
     ).fetchone():
-        raise ValueError("This User ID or SR Number is already registered.")
+        raise ValueError("This email address or SR Number is already registered.")
     now = utc_now_iso()
     if new:
         conn.execute(
-            "INSERT INTO persons(person_id,sr_number,council_id,email,full_name,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
-            (person_id, sr_no, user_id, user_id, name, encoded, now, now),
+            "INSERT INTO persons(person_id,sr_number,email,full_name,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+            (person_id, sr_no, email, name, now, now),
         )
         conn.execute(
             """INSERT INTO role_assignments
@@ -69,20 +68,14 @@ def write_member(
         )
     else:
         conn.execute(
-            "UPDATE persons SET sr_number=?,council_id=?,email=?,full_name=?,updated_at=? WHERE person_id=?",
-            (sr_no, user_id, user_id, name, now, person_id),
+            "UPDATE persons SET sr_number=?,email=?,full_name=?,updated_at=? WHERE person_id=?",
+            (sr_no, email, name, now, person_id),
         )
         conn.execute(
             "UPDATE role_assignments SET role_code=?,cell=?,grade=?,section=?,updated_at=? WHERE assignment_id=?",
             (role, ROLE_DEFINITIONS[role]["cell"], grade, section, now, assignment_id),
         )
-        conn.execute("DELETE FROM password_reset_otps WHERE user_id=?", (person_id,))
         conn.execute("DELETE FROM sessions WHERE person_id=?", (person_id,))
-        if encoded:
-            conn.execute(
-                "UPDATE persons SET password_hash=?,must_change_password=TRUE WHERE person_id=?",
-                (encoded, person_id),
-            )
     return person_id
 
 
@@ -105,6 +98,5 @@ def deactivate_member(conn, config, actor, person_id):
         conn.execute("UPDATE role_assignments SET is_active=0,updated_at=? WHERE person_id=? AND is_active=1",
                      (now, person_id))
         conn.execute("DELETE FROM sessions WHERE person_id=?", (person_id,))
-        conn.execute("DELETE FROM password_reset_otps WHERE user_id=?", (person_id,))
         record_audit(conn, actor_person_id=actor.person_id, action="member_removed", entity_type="person",
                      entity_id=person_id, effective_owner_person_id=person_id)

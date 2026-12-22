@@ -25,12 +25,9 @@ class InitialTasks(unittest.TestCase):
         alias = role.replace("_", "") + str(index)
         email = alias + "@gmail.com"
         pid = save_member(self.conn, self.cfg, role=role, grade=grade, section="A", sr_no=alias,
-                          name=alias, user_id=email, password="Initial123")
+                          name=alias, email=email)
         client = WSGIClient(self.app)
-        client.post("/login", data=dict(user_id=email, password="Initial123"))
-        csrf = client.csrf_token("/change-password")
-        client.post("/change-password", data=dict(csrf_token=csrf, password="Updated123", confirm="Updated123"))
-        return pid, client, csrf
+        return pid, client, client.login(email)
 
     def task(self, pid, role):
         return self.conn.execute(

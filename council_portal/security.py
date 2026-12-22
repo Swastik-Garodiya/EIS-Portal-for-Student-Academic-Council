@@ -1,8 +1,7 @@
-"""Password hashing, CSRF protection, rate limiting, and signed private file access."""
+"""CSRF protection, rate limiting, and signed private file access."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import re
@@ -26,30 +25,6 @@ def normalize_email(value: str) -> str:
             or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)):
         raise ValueError("Enter a valid email address.")
     return email
-
-
-def hash_password(password: str) -> str:
-    """Hash password with PBKDF2-HMAC-SHA256 and per-user random salt."""
-    if not password or len(password) < 6:
-        raise ValueError("Password must be at least 6 characters.")
-    salt = secrets.token_hex(16)
-    iterations = 120_000
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
-    b64 = base64.b64encode(dk).decode("ascii")
-    return f"pbkdf2_sha256${iterations}${salt}${b64}"
-
-
-def verify_password(password: str, stored_hash: str) -> bool:
-    try:
-        algo, iter_str, salt, expected_b64 = stored_hash.split("$", 3)
-        if algo != "pbkdf2_sha256":
-            return False
-        iterations = int(iter_str)
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
-        actual_b64 = base64.b64encode(dk).decode("ascii")
-        return hmac.compare_digest(actual_b64, expected_b64)
-    except Exception:
-        return False
 
 
 def generate_token(nbytes: int = 24) -> str:

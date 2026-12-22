@@ -8,7 +8,6 @@ import os
 import shutil
 import threading
 import sys
-from getpass import getpass
 from datetime import datetime, timezone
 from pathlib import Path
 from socketserver import ThreadingMixIn
@@ -26,7 +25,6 @@ from council_portal.services.roster_reset import reset_roster, reset_summary
 from council_portal.security import normalize_email
 from council_portal.services.fixtures import clean_fixtures
 from council_portal.services import storage
-from council_portal.services.auth_service import reset_member_password
 from council_portal.services.mail_service import process_pending_mail
 from council_portal.web.handlers_access import register_access_routes
 from council_portal.web.handlers_analyst import register_analyst_routes
@@ -124,10 +122,10 @@ def cmd_backup(config: PortalConfig, dest_dir: Path) -> Path:
 def cmd_reset_council(config: PortalConfig, args) -> None:
     if not config.is_postgres:
         raise SystemExit("Council reset requires the live PostgreSQL service configuration.")
-    student = dict(user_id=normalize_email(args.student_email), name=args.student_name.strip(),
+    student = dict(email=normalize_email(args.student_email), name=args.student_name.strip(),
                    sr_no=args.student_sr.strip(), grade=args.student_grade, section=args.student_section)
-    staff = dict(user_id=normalize_email(args.staff_email), name=args.staff_name.strip())
-    if student["user_id"] == staff["user_id"] or not student["name"] or not student["sr_no"]:
+    staff = dict(email=normalize_email(args.staff_email), name=args.staff_name.strip())
+    if student["email"] == staff["email"] or not student["name"] or not student["sr_no"]:
         raise SystemExit("Provide two different emails, the student's name, and the student's SR Number.")
     from psycopg.conninfo import conninfo_to_dict
 
@@ -136,7 +134,7 @@ def cmd_reset_council(config: PortalConfig, args) -> None:
     conn = get_connection(config)
     try:
         print("Current rows:", reset_summary(conn))
-        print("Replacement accounts:", student["user_id"], "and", staff["user_id"])
+        print("Replacement accounts:", student["email"], "and", staff["email"])
         if not args.apply:
             print("Preview only. Add --apply to confirm and run the reset.")
             return
@@ -145,37 +143,11 @@ def cmd_reset_council(config: PortalConfig, args) -> None:
         print("This clears the roster, activity, assignments and import history. Curriculum catalog rows remain.")
         if input("Type RESET COUNCIL to continue: ") != "RESET COUNCIL":
             raise SystemExit("Reset cancelled.")
-        for member in (student, staff):
-            password = getpass(f"Initial password for {member['user_id']}: ")
-            if len(password) < 6 or password != getpass("Confirm initial password: "):
-                raise SystemExit("Passwords must match and be at least six characters.")
-            member["password"] = password
         result = reset_roster(
             conn, config, student, staff,
             backup=lambda: cmd_backup(config, Path(args.backup_dir).expanduser()),
         )
         print("Reset complete:", result)
-    finally:
-        conn.close()
-
-
-def cmd_reset_senior(config: PortalConfig, target_council_id: str, new_password: str) -> None:
-    conn = get_connection(config)
-    try:
-        row = conn.execute(
-            "SELECT person_id FROM persons WHERE lower(email) = lower(?)", (target_council_id,)
-        ).fetchone()
-        if not row:
-            raise SystemExit(f"User ID '{target_council_id}' not found.")
-        reset_member_password(
-            conn,
-            config,
-            actor_person_id=None,
-            target_person_id=row["person_id"],
-            new_password=new_password,
-            via_backend_operator=True,
-        )
-        print(f"Senior/member password reset completed for {target_council_id} via backend operator.")
     finally:
         conn.close()
 
@@ -233,8 +205,8 @@ def main() -> None:
     sub.add_parser("init-db", help="Apply council database migrations")
     sub.add_parser("cleanup-storage", help="Delete orphaned objects belonging to this portal database")
 
-    create = sub.add_parser("create-user", help="Create a council member with an initial password")
-    for option in ("role", "user-id", "password"):
+    create = sub.add_parser("create-user", help="Create a council member with a registered Google email")
+    for option in ("role", "email"):
         create.add_argument("--" + option, required=True)
     for option in ("sr-no", "name", "grade", "section"):
         create.add_argument("--" + option, default="")
@@ -253,12 +225,6 @@ def main() -> None:
 
     bk_p = sub.add_parser("backup", help="Snapshot the portal database")
     bk_p.add_argument("--dest", default="backups", help="Backup destination directory")
-
-    rs_p = sub.add_parser(
-        "reset-senior", help="Backend operator password reset for a senior or member account"
-    )
-    rs_p.add_argument("--user-id", required=True)
-    rs_p.add_argument("--password", required=True)
 
     srv_p = sub.add_parser("serve", help="Run development server with background mail worker")
     default_host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
@@ -280,11 +246,10 @@ def main() -> None:
                     cfg,
                     role=args.role,
                     sr_no=args.sr_no,
-                    user_id=args.user_id,
+                    email=args.email,
                     name=args.name,
                     grade=args.grade,
                     section=args.section,
-                    password=args.password,
                 )
                 print("Council member created.")
             else:
@@ -303,8 +268,6 @@ def main() -> None:
         cmd_backup(cfg, Path(args.dest))
     elif args.command == "reset-council":
         cmd_reset_council(cfg, args)
-    elif args.command == "reset-senior":
-        cmd_reset_senior(cfg, args.user_id, args.password)
     elif args.command == "serve":
         cmd_serve(cfg, args.host, args.port)
 

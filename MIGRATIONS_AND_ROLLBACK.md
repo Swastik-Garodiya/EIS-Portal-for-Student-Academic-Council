@@ -5,15 +5,15 @@ Set `DATABASE_URL` to the Neon connection string. `DATABASE_URL_UNPOOLED` is the
 ## Upgrade
 
 1. Take a database snapshot with `python app.py backup --dest backups` or the Neon backup facility. Save any historical analyst induction work needed for archival before this upgrade.
-2. Run `python app.py init-db`. Both backends record numbered migrations transactionally. Migration 002 adds password reset state, preview and assignment metadata, structured reports and feedback. It normalizes timetable period names and removes the obsolete induction tables. Existing curriculum books, chapters and concepts retain their original values.
-3. Restart the existing portal service. Verify `/login`, first-password change, member navigation and Calendar.
+2. Stop the previous portal service and run `python app.py init-db`. Migration 007 removes the retired sign-in credentials and revokes sessions created through the former login. It preserves registered emails, member records, assignments and curriculum.
+3. Restart the existing portal service. Verify `/login`, Google sign-in, member navigation and Calendar.
 4. Run `python app.py clean-fixtures` when ready to remove the historical demo roster and dependent work.
 
 ## Files and delivery
 
 Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_STORAGE_BUCKET` for a public object bucket. The application stores per-object permanent URLs. Keep the service role key on the server. Run `python app.py cleanup-storage` to reconcile unreferenced objects within the current database namespace.
 
-Configure Gmail with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_APP_PASSWORD` and `SMTP_FROM_NAME`. Port 587 uses STARTTLS and port 465 uses implicit TLS. OTPs expire after ten minutes. Delivery failures are logged. Scheduling writes notification jobs in the same database transaction as the assignment.
+Configure Gmail with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_APP_PASSWORD` and `SMTP_FROM_NAME`. Port 587 uses STARTTLS and port 465 uses implicit TLS. Delivery failures are logged. Scheduling writes notification jobs in the same database transaction as the assignment.
 
 ## Restore
 

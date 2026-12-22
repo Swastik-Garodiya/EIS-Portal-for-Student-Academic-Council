@@ -12,10 +12,10 @@ def clean_fixtures(conn, config):
     with transaction(conn):
         storage.storage_lock(conn)
         conn.execute("CREATE TEMP TABLE fixture_persons (person_id TEXT PRIMARY KEY)")
-        for pid, login, sr in IDENTITIES:
+        for pid, email, sr in IDENTITIES:
             conn.execute(
-                "INSERT INTO fixture_persons SELECT person_id FROM persons WHERE person_id=? AND council_id=? AND sr_number=?",
-                (pid, login, sr),
+                "INSERT INTO fixture_persons SELECT person_id FROM persons WHERE person_id=? AND email=? AND sr_number=?",
+                (pid, email, sr),
             )
         count = conn.execute("SELECT count(*) AS n FROM fixture_persons").fetchone()["n"]
         # Restrict every descendant by a foreign key to an already identified fixture.

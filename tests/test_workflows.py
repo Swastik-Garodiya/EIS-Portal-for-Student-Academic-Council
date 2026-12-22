@@ -6,7 +6,6 @@ import unittest
 from unittest.mock import patch
 
 from council_portal.db import get_connection
-from council_portal.security import verify_password
 from council_portal.services.members import save_member
 from council_portal.services.roster_reset import CATALOG_TABLES, RESET_TABLES, reset_roster
 from tests.test_helpers import WSGIClient, make_test_env
@@ -30,70 +29,17 @@ class PortalWorkflow(unittest.TestCase):
             section="A",
             sr_no=alias,
             name=alias,
-            user_id=email,
-            password="Initial123",
+            email=email,
+
         )
         client = WSGIClient(self.app)
-        self.assertEqual(
-            client.post("/login", data=dict(user_id=email, password="Initial123"))[1]["location"],
-            "/change-password",
-        )
-        self.assertEqual(client.get("/review")[1]["location"], "/change-password")
-        csrf = client.csrf_token("/change-password")
-        self.assertEqual(
-            client.post(
-                "/change-password", data=dict(csrf_token=csrf, password="Updated123", confirm="Updated123")
-            )[1]["location"],
-            "/activity",
-        )
-        return pid, client, csrf
+        return pid, client, client.login(email)
 
-    def test_first_login_rejects_mismatch_and_only_stores_password_hashes(self):
-        email = "secretary@gmail.com"
-        person_id = save_member(
-            self.conn, self.cfg, role="general_sec", grade=12, section="A",
-            sr_no="secretary", name="Test Secretary", user_id=email, password="Initial123",
-        )
-
-        def credentials():
-            return self.conn.execute(
-                "SELECT password_hash,must_change_password FROM persons WHERE person_id=?", (person_id,)
-            ).fetchone()
-
-        initial = credentials()
-        self.assertNotEqual(initial["password_hash"], "Initial123")
-        self.assertTrue(verify_password("Initial123", initial["password_hash"]))
-        client = WSGIClient(self.app)
-        login = client.post("/login", data=dict(user_id=email, password="Initial123"))
-        self.assertEqual(login[1]["location"], "/change-password")
-        csrf = client.csrf_token("/change-password")
-
-        status, _, page = client.post(
-            "/change-password", data=dict(csrf_token=csrf, password="Updated123", confirm="Different123"),
-        )
-        self.assertEqual(status, 400)
-        self.assertIn("Passwords must match.", page)
-        self.assertNotIn("Updated123", page)
-        self.assertNotIn("Different123", page)
-        self.assertEqual(credentials(), initial)
-        self.assertEqual(client.get("/members")[1]["location"], "/change-password")
-
-        changed = client.post(
-            "/change-password", data=dict(csrf_token=csrf, password="Updated123", confirm="Updated123"),
-        )
-        self.assertEqual(changed[1]["location"], "/activity")
-        self.assertEqual(client.get("/members")[0], 200)
-        updated = credentials()
-        self.assertFalse(updated["must_change_password"])
-        self.assertNotEqual(updated["password_hash"], "Updated123")
-        self.assertTrue(verify_password("Updated123", updated["password_hash"]))
-        self.assertFalse(verify_password("Initial123", updated["password_hash"]))
-
-    def test_staff_email_login_and_recovery_without_student_fields(self):
+    def test_staff_google_login_without_student_fields(self):
         _, admin, token = self.member("general_sec")
         email = "staff.member@school.example"
         created = admin.post("/members", data=dict(
-            csrf_token=token, role="academic_head", user_id=email, password="Initial123",
+            csrf_token=token, role="academic_head", email=email,
         ))
         self.assertEqual(created[0], 303)
         row = self.conn.execute(
@@ -103,13 +49,9 @@ class PortalWorkflow(unittest.TestCase):
         self.assertIsNone(row["grade"])
         self.assertIsNone(row["section"])
         client = WSGIClient(self.app)
-        self.assertEqual(client.post("/login", data=dict(user_id=email.upper(), password="Initial123"))[1]["location"],
-                         "/change-password")
-        with patch("council_portal.web.handlers_auth._send_via_smtp") as send:
-            self.assertEqual(WSGIClient(self.app).post("/forgot-password", data=dict(user_id=email))[0], 303)
-            self.assertEqual(send.call_args.args[1]["recipient_email"], email)
+        client.login(email.upper())
         student = admin.post("/members", data=dict(
-            csrf_token=token, role="mentor", user_id="student@school.example", password="Initial123",
+            csrf_token=token, role="mentor", email="student@school.example",
         ))
         self.assertEqual(student[0], 400)
 
@@ -132,13 +74,13 @@ class PortalWorkflow(unittest.TestCase):
 
         before = catalog()
         self.assertTrue(all(before.values()))
-        student = dict(user_id="student@school.example", name="Student Official", sr_no="1234",
-                       grade=11, section="A", password="Initial123")
-        staff = dict(user_id="staff@school.example", name="Staff Official", password="Initial123")
+        student = dict(email="student@school.example", name="Student Official", sr_no="1234",
+                       grade=11, section="A")
+        staff = dict(email="staff@school.example", name="Staff Official")
         with self.assertRaises(RuntimeError):
             reset_roster(self.conn, self.cfg, student, staff, backup=lambda: self.fail_backup())
         with self.assertRaises(ValueError):
-            reset_roster(self.conn, self.cfg, student, {**staff, "user_id": student["user_id"]})
+            reset_roster(self.conn, self.cfg, student, {**staff, "email": student["email"]})
         self.assertEqual(previous.get("/activity")[0], 200)
         self.assertEqual(self.conn.execute("SELECT count(*) AS n FROM mentoring_meetings").fetchone()["n"], 1)
         reset_roster(self.conn, self.cfg, student, staff)
@@ -146,17 +88,16 @@ class PortalWorkflow(unittest.TestCase):
         for table in set(RESET_TABLES) - {"persons", "role_assignments"}:
             self.assertEqual(self.conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"], 0, table)
         rows = self.conn.execute("SELECT email FROM persons ORDER BY email").fetchall()
-        self.assertEqual([row["email"] for row in rows], [staff["user_id"], student["user_id"]])
+        self.assertEqual([row["email"] for row in rows], [staff["email"], student["email"]])
         self.assertEqual(previous.get("/activity")[1]["location"], "/login")
         for account in (student, staff):
-            login = WSGIClient(self.app).post("/login", data=dict(user_id=account["user_id"], password=account["password"]))
-            self.assertEqual(login[1]["location"], "/change-password")
+            WSGIClient(self.app).login(account["email"])
 
     @staticmethod
     def fail_backup():
         raise RuntimeError("backup failed")
 
-    def test_member_admin_and_otp(self):
+    def test_member_admin(self):
         anon = WSGIClient(self.app)
         self.assertEqual(anon.get("/")[1]["location"], "/login")
         self.assertNotIn("<nav>", anon.get("/login")[2])
@@ -170,11 +111,11 @@ class PortalWorkflow(unittest.TestCase):
                     csrf_token=token,
                     role="mentor",
                     sr_no="invalid",
-                    user_id="bad@gmail.com",
+                    email="bad@gmail.com",
                     name="Test",
                     grade=5,
                     section="A",
-                    password="Initial123",
+
                 ),
             )[0],
             400,
@@ -188,15 +129,6 @@ class PortalWorkflow(unittest.TestCase):
             "/council/analyst",
         ):
             self.assertEqual(mentor.get(path)[0], 403)
-        with patch("council_portal.web.handlers_auth._send_via_smtp") as send:
-            anon.post("/forgot-password", data={"user_id": "mentor1@gmail.com"})
-            otp = re.search(r"\d{6}", send.call_args.args[1]["body_text"])[0]
-        self.assertEqual(anon.post("/verify-otp", data={"otp": "wrong"})[0], 400)
-        self.assertEqual(anon.post("/verify-otp", data={"otp": otp})[1]["location"], "/reset-password")
-        reset = dict(password="Recovered123", confirm="Recovered123")
-        self.assertEqual(anon.post("/reset-password", data=reset)[0], 303)
-        self.assertEqual(anon.post("/reset-password", data=reset)[0], 400)
-        self.assertEqual(mentor.get("/activity")[1]["location"], "/login")
 
     def test_future_week_and_observation_scope(self):
         _, admin, token = self.member("general_sec")
@@ -301,19 +233,16 @@ class PortalWorkflow(unittest.TestCase):
             grade=9,
             section="B",
             name="Updated Name",
-            user_id="updated@gmail.com",
+            email="updated@gmail.com",
             person_id=rep_id,
             assignment_id=post,
-            password="Changed123",
+
         )
         self.assertEqual(admin.post("/members", data=data)[0], 303)
         self.assertEqual(rep.get("/activity")[1]["location"], "/login")
-        self.assertEqual(
-            rep.post("/login", data={"user_id": "updated@gmail.com", "password": "Changed123"})[1][
-                "location"
-            ],
-            "/change-password",
-        )
+        self.assertEqual(rep.google_callback("classrep1@gmail.com")[1]["location"],
+                         "/login?google_error=not_registered")
+        rep.login("updated@gmail.com")
 
     def test_session_edit_cancel_and_reschedule_request(self):
         _, admin, token = self.member("general_sec")
@@ -350,7 +279,7 @@ class PortalWorkflow(unittest.TestCase):
         self.assertEqual(admin.post("/members/" + admin_id + "/delete", data=dict(csrf_token=token))[0], 400)
         self.assertEqual(admin.post(path, data=dict(csrf_token=token))[0], 303)
         self.assertEqual(member.get("/activity")[1]["location"], "/login")
-        self.assertEqual(member.post("/login", data=dict(user_id="mentor1@gmail.com", password="Updated123"))[0], 400)
+        self.assertEqual(member.google_callback("mentor1@gmail.com")[1]["location"], "/login?google_error=inactive")
         self.assertNotIn("mentor1@gmail.com", admin.get("/members")[2])
         person = self.conn.execute("SELECT is_active FROM persons WHERE person_id=?", (member_id,)).fetchone()
         self.assertEqual(person["is_active"], 0)

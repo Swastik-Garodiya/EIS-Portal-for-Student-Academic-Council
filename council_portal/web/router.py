@@ -285,9 +285,6 @@ class Router:
                     return Response.json({"error": "Authentication required"}, status="401 Unauthorized")
                 return Response.redirect("/login")
 
-            if req.ctx and req.ctx.must_change_password and req.path not in {"/change-password", "/logout"}:
-                return Response.redirect("/change-password")
-
             if req.ctx and req.ctx.locked:
                 from council_portal.services.access_service import path_allowed_when_locked
 

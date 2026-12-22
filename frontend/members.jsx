@@ -24,7 +24,7 @@ export function MemberSearch({members, mode, query}) {
   return <div className="member-search" onFocus={() => setFocused(true)}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
     onKeyDown={event => { if (event.key === "Escape") setFocused(false); }}>
-    <label>Search by SR Number, User ID, Full Name or Post
+    <label>Search by SR Number, Google Email, Full Name or Post
       <input type="search" autoComplete="off" value={text}
         onChange={event => { setText(event.target.value); setFocused(true); }}/>
     </label>
@@ -44,7 +44,7 @@ export function MemberStatus({active}) {
 export function MemberDelete({member, roles, token, canDelete}) {
   const dialog = useRef(null);
   const details = [
-    ["Full Name", member.name], ["User ID", member.email], ["Council Posts", roles.join(", ")],
+    ["Full Name", member.name], ["Google Email", member.email], ["Council Posts", roles.join(", ")],
     ...(member.staff ? [] : [["SR Number", member.sr], ["Class & Section", member.grade + " " + member.section]]),
   ];
   return <section className="card">
@@ -80,7 +80,7 @@ export function MemberForm({member, token, grades, sections, roles}) {
       <option value="">Choose a post</option>
       {roles.map(post => <option key={post.id} value={post.id}>{post.label}</option>)}
     </select></label>
-    <label>Email<input name="user_id" type="email" defaultValue={member?.email} required/></label>
+    <label>Email<input name="email" type="email" defaultValue={member?.email} required/></label>
     {!staff && <>
       <label>SR Number<input name="sr_no" defaultValue={member?.sr_number} required/></label>
       <label>Full Name<input name="name" defaultValue={member?.full_name} required/></label>
@@ -93,8 +93,5 @@ export function MemberForm({member, token, grades, sections, roles}) {
         {sections.map(section => <option key={section}>{section}</option>)}
       </select></label>
     </>}
-    <label>{member ? "Reset Password (optional)" : "Initial Password"}
-      <input name="password" type="password" autoComplete="new-password" minLength={6} required={!member}/>
-    </label>
   </PortalForm>;
 }

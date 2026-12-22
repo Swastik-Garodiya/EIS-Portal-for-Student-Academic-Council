@@ -30,7 +30,7 @@ def render_page(
 ):
     links = []
     user = None
-    if ctx and not ctx.must_change_password:
+    if ctx:
         if ctx.locked:
             links = [("/activity", "Dashboard"), ("/council/initial-tasks", "My Initial Task")]
             if ctx.has_role("mentor"):

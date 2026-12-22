@@ -5,7 +5,7 @@ from council_portal.services.members import write_member
 
 # Child tables first for SQLite. PostgreSQL checks the full list with TRUNCATE RESTRICT.
 RESET_TABLES = (
-    "mail_events", "password_reset_otps", "curriculum_previews", "activity_entries",
+    "mail_events", "curriculum_previews", "activity_entries",
     "audit_logs", "sessions", "rate_limits", "initial_tasks", "tutor_test_attempts",
     "observation_report_comments", "observation_reports", "observation_visits",
     "mentoring_feedback_tasks", "mentoring_meeting_changes", "mentoring_meetings",

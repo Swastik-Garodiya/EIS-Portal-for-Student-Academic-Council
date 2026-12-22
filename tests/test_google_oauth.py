@@ -1,4 +1,4 @@
-"""Tests for Google OAuth login flow, first-login password gate, and UI."""
+"""Tests for Google OAuth login and membership enforcement."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import httpx
 
 from council_portal.config import STATIC_DIR
 from council_portal.db import get_connection, set_setting
-from council_portal.services.auth_service import reset_member_password
 from council_portal.services.google_oauth import exchange_google_code
 from council_portal.services.members import deactivate_member, save_member
 from tests.test_helpers import WSGIClient, make_test_env
@@ -48,11 +47,10 @@ class GoogleOAuthTests(unittest.TestCase):
             section="A",
             sr_no="SR-" + email.split("@")[0],
             name="Mentor One",
-            user_id=email,
-            password="Initial123",
+            email=email,
         )
 
-    def test_login_page_and_bundle_render_google_button_with_or_divider(self) -> None:
+    def test_login_page_and_bundle_render_only_google_sign_in(self) -> None:
         client = WSGIClient(self.app)
         code, _, html_text = client.get("/login")
         self.assertEqual(code, 200)
@@ -61,23 +59,28 @@ class GoogleOAuthTests(unittest.TestCase):
         page_json = match.group(1)
         self.assertIn('"view": "googleLogin"', page_json)
         self.assertIn('"/auth/google"', page_json)
-        self.assertIn('"label": "Google"', page_json)
+        self.assertNotIn('"view": "form"', page_json)
+        self.assertNotIn('forgot-password', page_json)
+        self.assertEqual(client.post("/login", data={"email": "mentor1@gmail.com"})[0], 404)
+        for path in ("/forgot-password", "/verify-otp", "/reset-password", "/change-password"):
+            self.assertEqual(client.get(path)[0], 404)
+            self.assertEqual(client.post(path)[0], 404)
 
         bundle = (STATIC_DIR / "portal-react.js").read_text(encoding="utf-8")
-        self.assertIn("login-divider", bundle)
+        self.assertIn("Sign in with Google", bundle)
         self.assertIn("google-btn", bundle)
         css = (STATIC_DIR / "portal.css").read_text(encoding="utf-8")
-        self.assertIn(".login-divider", css)
         self.assertIn(".google-btn", css)
 
     def test_unconfigured_google_button_shows_friendly_login_message(self) -> None:
+        self.cfg.google_client_id = ""
         client = WSGIClient(self.app)
         code, hdrs, _ = client.get("/auth/google")
         self.assertEqual(code, 303)
         self.assertEqual(hdrs["location"], "/login?google_error=not_configured")
         code, _, html_text = client.get(hdrs["location"])
         self.assertEqual(code, 200)
-        self.assertIn("not configured yet", html_text)
+        self.assertIn("Google sign-in is unavailable", html_text)
 
     def test_google_start_redirects_to_accounts_google_com_with_pkce_and_state(self) -> None:
         self._enable_google()
@@ -98,58 +101,19 @@ class GoogleOAuthTests(unittest.TestCase):
         self.assertTrue(qs["state"][0])
         self.assertIn("google_oauth_state", client.cookies)
 
-    def test_first_time_user_must_change_password_before_google_login_works(self) -> None:
-        self._enable_google()
-        email = "mentor1@gmail.com"
-        self._create_member(email=email)
-
+    def test_newly_registered_member_signs_in_directly(self) -> None:
+        self._create_member("mentor1@gmail.com")
         client = WSGIClient(self.app)
-        _, hdrs, _ = client.get("/auth/google")
-        state = parse_qs(urlparse(hdrs["location"]).query)["state"][0]
+        client.login("Mentor1@Gmail.com")
+        code, _, page = client.get("/activity")
+        self.assertEqual(code, 200)
+        self.assertIn("Mentor One", page)
 
-        with patch(
-            "council_portal.web.handlers_auth.exchange_google_code",
-            return_value={"email": email, "email_verified": True},
-        ):
-            code, hdrs, _ = client.get(f"/auth/google/callback?code=auth-code-1&state={state}")
-        self.assertEqual(code, 303)
-        self.assertEqual(hdrs["location"], "/login?google_error=first_login")
-        self.assertNotIn("eurotools_session", client.cookies)
-
-        # Now complete first-time login with Gmail + initial password and set a new password
-        client.post("/login", data={"user_id": email, "password": "Initial123"})
-        csrf = client.csrf_token("/change-password")
-        client.post("/change-password", data={"csrf_token": csrf, "password": "NewPassword123", "confirm": "NewPassword123"})
-        client.post("/logout", data={"csrf_token": client.csrf_token()})
-        self.assertNotIn("eurotools_session", client.cookies)
-
-        # Second login via Google succeeds and lands directly on the member's dashboard
-        _, hdrs, _ = client.get("/auth/google")
-        state2 = parse_qs(urlparse(hdrs["location"]).query)["state"][0]
-        with patch(
-            "council_portal.web.handlers_auth.exchange_google_code",
-            return_value={"email": "Mentor1@Gmail.com", "email_verified": True},
-        ):
-            code, hdrs, _ = client.get(f"/auth/google/callback?code=auth-code-2&state={state2}")
-        self.assertEqual(code, 303)
-        self.assertEqual(hdrs["location"], "/activity")
-        self.assertIn("eurotools_session", client.cookies)
-        dash_code, _, dash_html = client.get("/activity")
-        self.assertEqual(dash_code, 200)
-        self.assertIn("Mentor One", dash_html)
-
-    def test_unregistered_unverified_deactivated_and_reset_users_are_blocked(self) -> None:
+    def test_unregistered_unverified_deactivated_and_unassigned_users_are_blocked(self) -> None:
         self._enable_google()
         email = "curator1@gmail.com"
         pid = self._create_member(email=email, role="curator")
         admin_id = self._create_member(email="admin@gmail.com", role="general_sec")
-
-        # Complete initial password change for curator1
-        curator = WSGIClient(self.app)
-        curator.post("/login", data={"user_id": email, "password": "Initial123"})
-        csrf = curator.csrf_token("/change-password")
-        curator.post("/change-password", data={"csrf_token": csrf, "password": "CuratorPass1", "confirm": "CuratorPass1"})
-        curator.post("/logout", data={"csrf_token": curator.csrf_token()})
 
         def run_google_callback(client: WSGIClient, profile: dict | None = None, *, err: Exception | None = None) -> str:
             _, hdrs, _ = client.get("/auth/google")
@@ -174,20 +138,15 @@ class GoogleOAuthTests(unittest.TestCase):
         self.assertEqual(anon.get("/auth/google/callback?error=access_denied")[1]["location"], "/login?google_error=cancelled")
         self.assertEqual(anon.get("/auth/google/callback?code=abc&state=bad")[1]["location"], "/login?google_error=state")
 
-        # Admin password reset restores must_change_password=True, blocking Google login until updated again
-        reset_member_password(
-            self.conn, self.cfg, actor_person_id=admin_id, target_person_id=pid, new_password="ResetPass1"
-        )
-        self.assertEqual(
-            run_google_callback(curator, {"email": email, "email_verified": True}),
-            "/login?google_error=first_login",
-        )
+        self.conn.execute("UPDATE role_assignments SET is_active=0 WHERE person_id=?", (pid,))
+        self.assertEqual(anon.google_callback(email)[1]["location"], "/login?google_error=no_role")
+        self.conn.execute("UPDATE role_assignments SET is_active=1 WHERE person_id=?", (pid,))
 
         # Deactivated user is rejected
         admin_ctx_row = self.conn.execute("SELECT * FROM persons WHERE person_id=?", (admin_id,)).fetchone()
         from council_portal.services.auth_service import UserContext
         admin_ctx = UserContext(
-            person_id=admin_id, sr_number=admin_ctx_row["sr_number"], council_id=admin_ctx_row["council_id"],
+            person_id=admin_id, sr_number=admin_ctx_row["sr_number"],
             full_name=admin_ctx_row["full_name"], email=admin_ctx_row["email"], photo_url="",
             is_active=True, is_backend_operator=False,
             roles=[{"role_code": "general_sec", "grade": None, "section": None}],
@@ -195,7 +154,7 @@ class GoogleOAuthTests(unittest.TestCase):
         )
         deactivate_member(self.conn, self.cfg, admin_ctx, pid)
         self.assertEqual(
-            run_google_callback(curator, {"email": email, "email_verified": True}),
+            run_google_callback(anon, {"email": email, "email_verified": True}),
             "/login?google_error=inactive",
         )
 
@@ -205,19 +164,7 @@ class GoogleOAuthTests(unittest.TestCase):
         email = "locked.mentor@gmail.com"
         self._create_member(email=email, role="mentor")
         c = WSGIClient(self.app)
-        c.post("/login", data={"user_id": email, "password": "Initial123"})
-        c.post("/change-password", data={"csrf_token": c.csrf_token("/change-password"), "password": "Password123", "confirm": "Password123"})
-        c.post("/logout", data={"csrf_token": c.csrf_token()})
-
-        _, hdrs, _ = c.get("/auth/google")
-        st = parse_qs(urlparse(hdrs["location"]).query)["state"][0]
-        with patch(
-            "council_portal.web.handlers_auth.exchange_google_code",
-            return_value={"email": email, "email_verified": True},
-        ):
-            code, cb_hdrs, _ = c.get(f"/auth/google/callback?code=ok&state={st}")
-        self.assertEqual(code, 303)
-        self.assertEqual(cb_hdrs["location"], "/activity")
+        c.login(email)
         # Locked member cannot access full mentoring workspace yet
         self.assertEqual(c.get("/council/mentoring")[1]["location"], "/activity?locked=1")
 
@@ -248,3 +195,18 @@ class GoogleOAuthTests(unittest.TestCase):
                 exchange_google_code(
                     self.cfg, code="c1", redirect_uri="http://127.0.0.1:8000/auth/google/callback", code_verifier="v1"
                 )
+
+        with patch(
+            "council_portal.services.google_oauth.httpx.post",
+            return_value=httpx.Response(200, json={"access_token": "tok", "id_token": good_id_token}),
+        ), patch("council_portal.services.google_oauth.httpx.get") as userinfo:
+            workspace = {"email": "member@school.example", "email_verified": True}
+            userinfo.return_value = httpx.Response(200, json=workspace)
+            with self.assertRaises(PermissionError):
+                exchange_google_code(self.cfg, code="c1", redirect_uri="http://localhost/callback", code_verifier="v1")
+            workspace["hd"] = "school.example"
+            userinfo.return_value = httpx.Response(200, json=workspace)
+            self.assertEqual(
+                exchange_google_code(self.cfg, code="c1", redirect_uri="http://localhost/callback", code_verifier="v1"),
+                workspace,
+            )

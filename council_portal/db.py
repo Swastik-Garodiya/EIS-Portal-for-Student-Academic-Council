@@ -356,17 +356,27 @@ def apply_migrations(config: PortalConfig) -> list[str]:
         )
         mig_dir = MIGRATIONS_DIR / "postgres" if config.is_postgres else MIGRATIONS_DIR
         for mf in sorted(mig_dir.glob("*.sql")):
-            with transaction(conn):
-                if config.is_postgres:
-                    conn.execute("SELECT pg_advisory_xact_lock(19484218)")
-                if conn.execute(
-                    "SELECT version FROM schema_migrations WHERE version = ?", (mf.name,)
-                ).fetchone():
-                    continue
-                for statement in split_sql_statements(mf.read_text(encoding="utf-8-sig")):
-                    conn.execute(statement)
-                conn.execute("INSERT INTO schema_migrations VALUES (?, ?)", (mf.name, utc_now_iso()))
-                applied_now.append(mf.name)
+            # SQLite must rebuild persons to remove the UNIQUE legacy login column.
+            rebuild_persons = not config.is_postgres and mf.name == "007_google_only_login.sql"
+            if rebuild_persons:
+                conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                with transaction(conn):
+                    if config.is_postgres:
+                        conn.execute("SELECT pg_advisory_xact_lock(19484218)")
+                    if conn.execute(
+                        "SELECT version FROM schema_migrations WHERE version = ?", (mf.name,)
+                    ).fetchone():
+                        continue
+                    for statement in split_sql_statements(mf.read_text(encoding="utf-8-sig")):
+                        conn.execute(statement)
+                    if rebuild_persons and conn.execute("PRAGMA foreign_key_check").fetchone():
+                        raise RuntimeError("Foreign key check failed after rebuilding persons.")
+                    conn.execute("INSERT INTO schema_migrations VALUES (?, ?)", (mf.name, utc_now_iso()))
+                    applied_now.append(mf.name)
+            finally:
+                if rebuild_persons:
+                    conn.execute("PRAGMA foreign_keys = ON")
     finally:
         conn.close()
     return applied_now

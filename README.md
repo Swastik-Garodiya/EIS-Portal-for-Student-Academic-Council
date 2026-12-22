@@ -1,6 +1,6 @@
 # EIS Student Academic Council Portal
 
-This WSGI application serves council members in Grades 6–12. Open `/login` with a registered Gmail User ID. On first login the member chooses a new password and lands on their Dashboard.
+This WSGI application serves council members in Grades 6–12. Sign in with Google using the email registered on the council roster. Only active members with a current council post can open the portal.
 
 ## Run
 
@@ -15,11 +15,11 @@ The existing service entry point remains `app.py serve`. Forward the site root a
 ## Manage members
 
 ```sh
-python app.py create-user --role "<official post>" --sr-no "<SR number>" --user-id "<registered Gmail>" --name "Swastik Agarwal" --grade "<6–12>" --section "<A–D>" --password "<initial password>"
+python app.py create-user --role "<official post>" --sr-no "<SR number>" --email "<registered Gmail>" --name "Swastik Agarwal" --grade "<6–12>" --section "<A–D>"
 python app.py clean-fixtures
 ```
 
-Use President, Academic Head or General Secretary for an admin. The create command accepts an official post label or its internal role code. The cleanup command identifies historical fixtures by the seeded person ID, SR number and login together. It removes their dependent operational records and leaves catalog rows in place.
+Use President, Academic Head or General Secretary for an admin. The create command accepts an official post label or its internal role code. The cleanup command identifies historical fixtures by the seeded person ID, SR number and email together. It removes their dependent operational records and leaves catalog rows in place.
 
 ## Workflows
 

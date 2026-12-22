@@ -7,7 +7,7 @@ import {SessionList} from "./sessions";
 import {ChapterTask} from "./chapter";
 import {Dashboard} from "./dashboard";
 import {TutorHome, TutorResult, TutorTest} from "./tutortest";
-import {Calendar, DataTable, DropFile, Field, GoogleLogin, Panels, PasswordForm, PortalForm} from "./views";
+import {Calendar, DataTable, DropFile, Field, GoogleLogin, Panels, PortalForm} from "./views";
 
 function Logo() {
   return <img className="school-logo" src="/static/school-logo.png" alt="Euro International School"/>;
@@ -46,7 +46,6 @@ function render(model) {
     case "panels": return <Panels {...props} render={render}/>;
     case "form": return <PortalForm {...props}>{render(props.fields)}</PortalForm>;
     case "googleLogin": return <GoogleLogin {...props}/>;
-    case "passwordForm": return <PasswordForm {...props}/>;
     case "assignment": return <Assignment {...props}/>;
     case "dropFile": return <DropFile/>;
     case "memberForm": return <MemberForm {...props}/>;

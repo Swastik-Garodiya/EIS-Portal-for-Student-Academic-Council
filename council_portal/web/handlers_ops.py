@@ -189,7 +189,7 @@ def register_ops_routes(router):
                 + [role_label(r["role_code"]), "Staff" if r["staff"] else "Student", component("memberStatus", dict(active=bool(r["signed_in"])))]
             )
         directory = element("h3", "Academic Council") + [
-            element("h3", name) + table(["SR Number", "Name", "Class", "Section", "User ID", "Post", "Member Type", "Status"], values)
+            element("h3", name) + table(["SR Number", "Name", "Class", "Section", "Google Email", "Post", "Member Type", "Status"], values)
             for name, values in groups.items()
         ]
         selected = {"delete": "Delete Member", "update": "Update Member"}.get(mode, "")
@@ -217,12 +217,11 @@ def register_ops_routes(router):
                 k: req.form_one(k)
                 for k in (
                     "sr_no",
-                    "user_id",
+                    "email",
                     "name",
                     "grade",
                     "section",
                     "role",
-                    "password",
                     "person_id",
                     "assignment_id",
                 )

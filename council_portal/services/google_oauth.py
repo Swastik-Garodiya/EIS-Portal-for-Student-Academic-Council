@@ -164,6 +164,10 @@ def exchange_google_code(
     if info_resp.status_code != 200:
         raise RuntimeError(f"Google userinfo request failed ({info_resp.status_code}).")
     profile = info_resp.json()
-    if not profile.get("email_verified") or not profile.get("email"):
+    email = profile.get("email")
+    if profile.get("email_verified") is not True or not isinstance(email, str) or not email:
         raise PermissionError("Google account email is not verified.")
+    domain = email.rsplit("@", 1)[-1].lower()
+    if domain not in {"gmail.com", "googlemail.com"} and not profile.get("hd"):
+        raise PermissionError("Google does not manage the account email.")
     return profile

@@ -43,50 +43,16 @@ export function PortalForm({children, path, token, submit, fields, submitClass, 
   </form>;
 }
 
-export function GoogleLogin({path, label = "Google"}) {
-  return <>
-    <div className="login-divider" aria-hidden="true"><span>or</span></div>
-    <a className="google-btn" href={path}>
+export function GoogleLogin({path}) {
+  return <a className="google-btn" href={path}>
       <svg className="google-icon" viewBox="0 0 24 24" aria-hidden="true">
         <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3.02h3.89c2.28-2.1 3.53-5.19 3.53-8.89Z"/>
         <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.89-3.02c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.27v3.12A12 12 0 0 0 12 24Z"/>
         <path fill="#FBBC05" d="M5.28 14.26A7.2 7.2 0 0 1 4.9 12c0-.78.14-1.54.38-2.26V6.62H1.27a12 12 0 0 0 0 10.76l4.01-3.12Z"/>
         <path fill="#EA4335" d="M12 4.78c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.23 0 12 0A12 12 0 0 0 1.27 6.62l4.01 3.12c.95-2.85 3.6-4.96 6.72-4.96Z"/>
       </svg>
-      <span>{label}</span>
-    </a>
-  </>;
-}
-
-export function PasswordForm({path, token, submit, error}) {
-  const [mismatch, setMismatch] = useState(false);
-
-  function matches(form) {
-    return form.elements.password.value === form.elements.confirm.value;
-  }
-
-  return <PortalForm {...{path, token, submit}}
-    onChange={event => {
-      const form = event.currentTarget;
-      setMismatch(Boolean(form.elements.confirm.value) && !matches(form));
-    }}
-    onSubmit={event => {
-      if (!matches(event.currentTarget)) {
-        event.preventDefault();
-        setMismatch(true);
-        event.currentTarget.elements.confirm.focus();
-      }
-    }}>
-    <label>New Password
-      <input type="password" name="password" autoComplete="new-password" minLength={6} required/>
-    </label>
-    <label>Confirm New Password
-      <input type="password" name="confirm" autoComplete="new-password" minLength={6} required
-        aria-invalid={mismatch || undefined} aria-describedby={mismatch ? "password-mismatch" : undefined}/>
-    </label>
-    {mismatch && <p id="password-mismatch" role="alert">Passwords must match.</p>}
-    {error && <p role="alert">{error}</p>}
-  </PortalForm>;
+      <span>Sign in with Google</span>
+    </a>;
 }
 
 export function DropFile() {

@@ -23,14 +23,11 @@ class InitialTasksFirst(unittest.TestCase):
         alias = role.replace("_", "") + str(index)
         email = alias + "@gmail.com"
         pid = save_member(self.conn, self.cfg, role=role, grade=grade, section="A", sr_no=alias,
-                          name=alias.capitalize() + " Test", user_id=email, password="Initial123")
+                          name=alias.capitalize() + " Test", email=email)
         if not login:
             return pid, None, None
         client = WSGIClient(self.app)
-        client.post("/login", data=dict(user_id=email, password="Initial123"))
-        csrf = client.csrf_token("/change-password")
-        client.post("/change-password", data=dict(csrf_token=csrf, password="Updated123", confirm="Updated123"))
-        client.post("/login", data=dict(user_id=email, password="Updated123"))
+        client.login(email)
         return pid, client, client.csrf_token()
 
     def access(self, client):

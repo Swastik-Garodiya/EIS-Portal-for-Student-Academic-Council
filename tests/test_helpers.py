@@ -10,7 +10,8 @@ import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode
+from unittest.mock import patch
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from app import create_app
 from council_portal.config import PortalConfig
@@ -124,9 +125,18 @@ class WSGIClient:
         code, hdrs, body = self.request("POST", path, data=data, files=files, json_body=json_body, follow_redirects=follow_redirects)
         return code, hdrs, body.decode("utf-8", errors="replace")
 
-    def login(self, council_id: str, password: str = "Council@2026") -> str:
-        code, hdrs, text = self.post("/login", data={"user_id": council_id, "password": password}, follow_redirects=True)
-        assert code == 200, f"Login failed for {council_id}: {code} {text[:200]}"
+    def google_callback(self, email: str) -> tuple[int, dict[str, str], str]:
+        _, headers, _ = self.get("/auth/google")
+        state = parse_qs(urlparse(headers["location"]).query)["state"][0]
+        with patch(
+            "council_portal.web.handlers_auth.exchange_google_code",
+            return_value={"email": email, "email_verified": True},
+        ):
+            return self.get("/auth/google/callback?" + urlencode({"code": "test-code", "state": state}))
+
+    def login(self, email: str) -> str:
+        status, headers, _ = self.google_callback(email)
+        assert (status, headers.get("location")) == (303, "/activity"), headers
         return self.csrf_token()
 
     def csrf_token(self, path="/activity") -> str:
@@ -181,6 +191,9 @@ def make_test_env() -> tuple[PortalConfig, Any, _TestEnvGuard]:
         )
         guard = _TestEnvGuard(tmp)
 
+    cfg.google_client_id = "test-client.apps.googleusercontent.com"
+    cfg.google_client_secret = "test-client-secret"
+    cfg.google_redirect_uri = "http://127.0.0.1:8000/auth/google/callback"
     app = create_app(cfg)
     # Most tests exercise the full portal; tests of the initial-tasks-first lock turn it back on.
     conn = get_connection(cfg)

@@ -13,10 +13,8 @@ from council_portal.services.access_service import is_locked, touch_session
 from council_portal.security import (
     check_rate_limit,
     generate_token,
-    hash_password,
     normalize_email,
     reset_rate_limit,
-    verify_password,
 )
 
 
@@ -24,7 +22,6 @@ from council_portal.security import (
 class UserContext:
     person_id: str
     sr_number: str
-    council_id: str
     full_name: str
     email: str
     photo_url: str
@@ -34,7 +31,6 @@ class UserContext:
     active_role_code: str
     csrf_token: str
     session_id: str
-    must_change_password: bool = False
     locked: bool = False
 
     @property
@@ -177,84 +173,41 @@ def _create_user_session(
     conn: DbConnection,
     config: PortalConfig,
     person: Any,
-    *,
-    changed_fields: dict[str, Any] | None = None,
-    summary: str = "Signed in with council credentials",
 ) -> dict[str, Any]:
     session_id = generate_token(24)
     csrf_token = generate_token(18)
     now = datetime.now(timezone.utc)
     expires = now + timedelta(hours=config.session_ttl_hours)
 
-    with transaction(conn):
-        conn.execute(
-            """
-            INSERT INTO sessions (session_id, person_id, csrf_token, created_at, expires_at, last_seen_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                session_id,
-                person["person_id"],
-                csrf_token,
-                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            ),
-        )
-        record_audit(
-            conn,
-            actor_person_id=person["person_id"],
-            action="login",
-            entity_type="session",
-            entity_id=session_id,
-            changed_fields=changed_fields,
-            summary=summary,
-        )
+    conn.execute(
+        """
+        INSERT INTO sessions (session_id, person_id, csrf_token, created_at, expires_at, last_seen_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            session_id,
+            person["person_id"],
+            csrf_token,
+            now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        ),
+    )
+    record_audit(
+        conn,
+        actor_person_id=person["person_id"],
+        action="login",
+        entity_type="session",
+        entity_id=session_id,
+        changed_fields={"method": "google"},
+        summary="Signed in with Google",
+    )
 
     return {
-        "must_change_password": bool(person["must_change_password"]),
         "session_id": session_id,
         "csrf_token": csrf_token,
         "person_id": person["person_id"],
     }
-
-
-def authenticate_user(
-    conn: DbConnection,
-    config: PortalConfig,
-    council_id: str,
-    password: str,
-    client_ip: str = "127.0.0.1",
-) -> tuple[dict[str, Any] | None, str]:
-    """Authenticate by council_id + password with rate limiting. Returns (session_info, error_msg)."""
-    cid = (council_id or "").strip()
-    allowed, retry_after = check_rate_limit(
-        conn,
-        f"login:{client_ip}:{cid.lower()}",
-        config.login_rate_limit_attempts,
-        config.login_rate_limit_window_seconds,
-    )
-    if not allowed:
-        return None, f"Too many login attempts. Try again in {retry_after} seconds."
-
-    matches = conn.execute("SELECT * FROM persons WHERE lower(trim(email)) = lower(?)", (cid,)).fetchall()
-    person = matches[0] if len(matches) == 1 else None
-    if (
-        not person
-        or not verify_password(password or "", person["password_hash"])
-    ):
-        return None, "Invalid User ID or password."
-    if not person["is_active"]:
-        return (
-            None,
-            "This council account has been deactivated. Contact a General Secretary or Academic Head.",
-        )
-
-    if not _has_active_role(conn, person["person_id"], config.academic_year):
-        return None, "No active council post assigned for the current academic year."
-
-    reset_rate_limit(conn, f"login:{client_ip}:{cid.lower()}")
-    return _create_user_session(conn, config, person), ""
 
 
 def authenticate_google_user(
@@ -263,7 +216,7 @@ def authenticate_google_user(
     verified_email: str,
     client_ip: str = "127.0.0.1",
 ) -> tuple[dict[str, Any] | None, str]:
-    """Authenticate a verified Google email if registered, active, and past initial password setup."""
+    """Authenticate a verified Google email if registered, active, with a current council post."""
     try:
         email = normalize_email(verified_email or "")
     except ValueError:
@@ -279,21 +232,21 @@ def authenticate_google_user(
     if not allowed:
         return None, "rate_limited"
 
-    matches = conn.execute("SELECT * FROM persons WHERE lower(trim(email)) = lower(?)", (email,)).fetchall()
-    person = matches[0] if len(matches) == 1 else None
-    if not person:
-        return None, "not_registered"
-    if not person["is_active"]:
-        return None, "inactive"
-    if not _has_active_role(conn, person["person_id"], config.academic_year):
-        return None, "no_role"
-    if bool(person["must_change_password"]):
-        return None, "first_login"
+    with transaction(conn):
+        lock = " FOR UPDATE" if conn.dialect == "postgres" else ""
+        matches = conn.execute(
+            "SELECT person_id, is_active FROM persons WHERE lower(trim(email)) = ?" + lock, (email,)
+        ).fetchall()
+        if len(matches) != 1:
+            return None, "not_registered"
+        person = matches[0]
+        if not person["is_active"]:
+            return None, "inactive"
+        if not _has_active_role(conn, person["person_id"], config.academic_year):
+            return None, "no_role"
 
-    reset_rate_limit(conn, bucket)
-    return _create_user_session(
-        conn, config, person, changed_fields={"method": "google"}, summary="Signed in with Google"
-    ), ""
+        reset_rate_limit(conn, bucket)
+        return _create_user_session(conn, config, person), ""
 
 
 def resolve_user_context(
@@ -329,7 +282,6 @@ def resolve_user_context(
     ctx = UserContext(
         person_id=person["person_id"],
         sr_number=person["sr_number"],
-        council_id=person["council_id"],
         full_name=person["full_name"],
         email=person["email"],
         photo_url=person["photo_url"],
@@ -339,7 +291,6 @@ def resolve_user_context(
         active_role_code=active_role,
         csrf_token=sess["csrf_token"],
         session_id=session_id,
-        must_change_password=bool(person["must_change_password"]),
     )
     touch_session(conn, session_id, sess["last_seen_at"])
     ctx.locked = is_locked(conn, config.academic_year, ctx)
@@ -349,80 +300,6 @@ def resolve_user_context(
 def logout_session(conn: DbConnection, session_id: str) -> None:
     if session_id:
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
-
-
-def reset_member_password(
-    conn: DbConnection,
-    config: PortalConfig,
-    *,
-    actor_person_id: str | None,
-    target_person_id: str,
-    new_password: str,
-    via_backend_operator: bool = False,
-    client_ip: str = "127.0.0.1",
-) -> None:
-    """Reset password enforcing: senior account reset requires another authorised senior or backend operator."""
-    allowed, retry_after = check_rate_limit(
-        conn,
-        f"reset:{client_ip}:{actor_person_id or 'cli'}",
-        10,
-        300,
-    )
-    if not allowed:
-        raise ValueError(f"Rate limit exceeded for password resets. Retry in {retry_after} seconds.")
-
-    target = load_person_with_roles(conn, target_person_id, config.academic_year)
-    if not target:
-        raise ValueError("Target account not found.")
-
-    target_is_senior = any(r["role_code"] in SENIOR_ROLES for r in target["roles"])
-
-    if not via_backend_operator:
-        if not actor_person_id:
-            raise PermissionError("Authorised actor required.")
-        actor = load_person_with_roles(conn, actor_person_id, config.academic_year)
-        if not actor or not actor["is_active"]:
-            raise PermissionError("Actor account is inactive.")
-        actor_is_senior = any(r["role_code"] in SENIOR_ROLES for r in actor["roles"])
-        actor_is_backend = bool(actor["is_backend_operator"])
-
-        if not actor_is_senior and not actor_is_backend:
-            raise PermissionError(
-                "Only General Secretaries, Academic Head, Presidents, or a backend operator can reset passwords."
-            )
-
-        if target_is_senior:
-            # Rule: "A senior account reset requires another authorised senior or an authorised backend operator."
-            if actor_person_id == target_person_id and not actor_is_backend:
-                raise PermissionError(
-                    "A senior account reset requires another authorised senior or an authorised backend operator."
-                )
-            if not (actor_is_senior and actor_person_id != target_person_id) and not actor_is_backend:
-                raise PermissionError(
-                    "A senior account reset requires another authorised senior or an authorised backend operator."
-                )
-
-    new_hash = hash_password(new_password)
-    with transaction(conn):
-        conn.execute(
-            "UPDATE persons SET password_hash = ?, must_change_password=TRUE, updated_at = ? WHERE person_id = ?",
-            (new_hash, utc_now_iso(), target_person_id),
-        )
-        conn.execute("DELETE FROM password_reset_otps WHERE user_id=?", (target_person_id,))
-        # Invalidate existing sessions for target on password reset
-        conn.execute("DELETE FROM sessions WHERE person_id = ?", (target_person_id,))
-        record_audit(
-            conn,
-            actor_person_id=actor_person_id,
-            action="password_reset",
-            entity_type="person",
-            entity_id=target_person_id,
-            changed_fields={
-                "via_backend_operator": via_backend_operator,
-                "target_is_senior": target_is_senior,
-            },
-            summary=f"Password reset for {target['council_id']}",
-        )
 
 
 def get_my_activity(conn: DbConnection, person_id: str, limit: int = 80) -> list[dict[str, Any]]:

@@ -20,7 +20,7 @@ ONLINE_MINUTES = 15
 SEEN_EVERY_SECONDS = 60
 
 # Pages a locked member still needs for their own initial task.
-ALWAYS_OPEN = ("/", "/activity", "/logout", "/change-password", "/council/initial-tasks")
+ALWAYS_OPEN = ("/", "/activity", "/logout", "/council/initial-tasks")
 TASK_PAGES = {
     "mentor": ("/council/tutor-test",),
     "curator": ("/council/curriculum/tasks/", "/council/curriculum/items/", "/council/curriculum/versions/",

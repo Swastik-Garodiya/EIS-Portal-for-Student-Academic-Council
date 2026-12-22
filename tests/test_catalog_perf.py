@@ -25,16 +25,14 @@ class TestCatalogBulkImport(unittest.TestCase):
         now = utc_now_iso()
         self.conn.execute(
             """INSERT INTO persons (
-                person_id, sr_number, council_id, full_name, email,
-                password_hash, is_active, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                person_id, sr_number, full_name, email,
+                is_active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (
                 self.person_id,
                 "SR-001",
-                "res_sec",
                 "Test Secretary",
                 "res@example.com",
-                "hash",
                 1,
                 now,
                 now,

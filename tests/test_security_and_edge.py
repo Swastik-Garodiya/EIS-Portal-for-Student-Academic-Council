@@ -18,7 +18,7 @@ class SafetyTests(unittest.TestCase):
             "INSERT INTO curriculum_books(book_id,academic_year,grade,subject,book_or_part,created_at,updated_at) VALUES ('old','2026-27',3,'Science','Part A','old','old')"
         )
         conn.execute(
-            "INSERT INTO persons(person_id,council_id,sr_number,full_name,email,password_hash,created_at,updated_at) VALUES ('PER-GS-01','gs.ananya','EIS-2026-0003','Fixture','fixture@example.edu','test','','')"
+            "INSERT INTO persons(person_id,sr_number,full_name,email,created_at,updated_at) VALUES ('PER-GS-01','EIS-2026-0003','Fixture','ananya.shekhawat@eis-sikar.example.edu','','')"
         )
         conn.execute("INSERT INTO sessions(session_id,person_id,csrf_token,created_at,expires_at) VALUES ('s','PER-GS-01','token','','')")
         self.assertEqual(clean_fixtures(conn, cfg), 1)
@@ -64,6 +64,25 @@ class SafetyTests(unittest.TestCase):
         conn = get_connection(cfg)
         self.addCleanup(conn.close)
         conn.execute(
+            """INSERT INTO persons
+               (person_id,sr_number,council_id,full_name,email,password_hash,created_at,updated_at)
+               VALUES ('member','SR-1','old-login','Council Member','member@gmail.com','old-hash','created','updated')"""
+        )
+        conn.execute(
+            """INSERT INTO role_assignments
+               (assignment_id,person_id,academic_year,role_code,cell,created_at,updated_at)
+               VALUES ('post','member','2026-27','academic_head','Leadership','created','updated')"""
+        )
+        conn.execute(
+            """INSERT INTO sessions (session_id,person_id,csrf_token,created_at,expires_at)
+               VALUES ('legacy-session','member','old-token','created','expires'),
+                      ('google-session','member','google-token','created','expires')"""
+        )
+        conn.execute(
+            """INSERT INTO audit_logs (created_at,actor_person_id,action,entity_type,entity_id,summary)
+               VALUES ('created','member','login','session','google-session','Signed in with Google')"""
+        )
+        conn.execute(
             "INSERT INTO curriculum_books(book_id,academic_year,grade,subject,book_or_part,created_at,updated_at) VALUES ('b','2026-27',7,'Science','Part 1','original','original')"
         )
         conn.execute(
@@ -81,9 +100,16 @@ class SafetyTests(unittest.TestCase):
 
         before = catalog()
         self.assertEqual(apply_migrations(cfg), ["002_council_portal.sql", "003_initial_tasks.sql", "004_session_rating.sql",
-                                                 "005_tutor_test.sql", "006_portal_access.sql"])
+                                                 "005_tutor_test.sql", "006_portal_access.sql", "007_google_only_login.sql"])
         self.assertEqual(apply_migrations(cfg), [])
         self.assertEqual(catalog(), before)
+        member = dict(conn.execute("SELECT * FROM persons WHERE person_id='member'").fetchone())
+        self.assertEqual(member["email"], "member@gmail.com")
+        self.assertEqual(member["updated_at"], "updated")
+        self.assertFalse({"council_id", "password_hash", "must_change_password", "must_reset_password"} & member.keys())
+        self.assertEqual(conn.execute("SELECT person_id FROM role_assignments").fetchone()["person_id"], "member")
+        self.assertEqual([row["session_id"] for row in conn.execute("SELECT session_id FROM sessions").fetchall()],
+                         ["google-session"])
         if conn.dialect == "postgres":
             removed = conn.execute("SELECT to_regclass('induction_cases') AS name").fetchone()["name"]
         else:

@@ -21,9 +21,9 @@ class TestPostgresSupport(unittest.TestCase):
         self.assertFalse(cfg_sqlite.is_postgres)
 
     def test_translate_sql_for_postgres_preserves_literals(self) -> None:
-        sql = "SELECT * FROM persons WHERE council_id = ? AND note != '?' AND pct LIKE '100%'"
+        sql = "SELECT * FROM persons WHERE person_id = ? AND note != '?' AND pct LIKE '100%'"
         translated = translate_sql_for_postgres(sql)
-        self.assertEqual(translated, "SELECT * FROM persons WHERE council_id = %s AND note != '?' AND pct LIKE '100%'")
+        self.assertEqual(translated, "SELECT * FROM persons WHERE person_id = %s AND note != '?' AND pct LIKE '100%'")
 
         sql_escaped_quote = "SELECT 'it''s ?' AS literal, id FROM t WHERE id = ? AND ratio = 50%"
         self.assertEqual(
