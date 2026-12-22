@@ -14,6 +14,7 @@ from council_portal.security import (
     check_rate_limit,
     generate_token,
     hash_password,
+    normalize_email,
     reset_rate_limit,
     verify_password,
 )
@@ -161,6 +162,63 @@ def load_person_with_roles(conn: DbConnection, person_id: str, academic_year: st
     return person_dict
 
 
+def _has_active_role(conn: DbConnection, person_id: str, academic_year: str) -> bool:
+    roles = conn.execute(
+        """
+        SELECT role_code FROM role_assignments
+        WHERE person_id = ? AND academic_year = ? AND is_active = 1
+        """,
+        (person_id, academic_year),
+    ).fetchall()
+    return any(r["role_code"] in ROLE_DEFINITIONS for r in roles)
+
+
+def _create_user_session(
+    conn: DbConnection,
+    config: PortalConfig,
+    person: Any,
+    *,
+    changed_fields: dict[str, Any] | None = None,
+    summary: str = "Signed in with council credentials",
+) -> dict[str, Any]:
+    session_id = generate_token(24)
+    csrf_token = generate_token(18)
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(hours=config.session_ttl_hours)
+
+    with transaction(conn):
+        conn.execute(
+            """
+            INSERT INTO sessions (session_id, person_id, csrf_token, created_at, expires_at, last_seen_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                person["person_id"],
+                csrf_token,
+                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            ),
+        )
+        record_audit(
+            conn,
+            actor_person_id=person["person_id"],
+            action="login",
+            entity_type="session",
+            entity_id=session_id,
+            changed_fields=changed_fields,
+            summary=summary,
+        )
+
+    return {
+        "must_change_password": bool(person["must_change_password"]),
+        "session_id": session_id,
+        "csrf_token": csrf_token,
+        "person_id": person["person_id"],
+    }
+
+
 def authenticate_user(
     conn: DbConnection,
     config: PortalConfig,
@@ -192,53 +250,50 @@ def authenticate_user(
             "This council account has been deactivated. Contact a General Secretary or Academic Head.",
         )
 
-    roles = conn.execute(
-        """
-        SELECT role_code FROM role_assignments
-        WHERE person_id = ? AND academic_year = ? AND is_active = 1
-        """,
-        (person["person_id"], config.academic_year),
-    ).fetchall()
-    if not any(r["role_code"] in ROLE_DEFINITIONS for r in roles):
+    if not _has_active_role(conn, person["person_id"], config.academic_year):
         return None, "No active council post assigned for the current academic year."
 
     reset_rate_limit(conn, f"login:{client_ip}:{cid.lower()}")
+    return _create_user_session(conn, config, person), ""
 
-    session_id = generate_token(24)
-    csrf_token = generate_token(18)
-    now = datetime.now(timezone.utc)
-    expires = now + timedelta(hours=config.session_ttl_hours)
 
-    with transaction(conn):
-        conn.execute(
-            """
-            INSERT INTO sessions (session_id, person_id, csrf_token, created_at, expires_at, last_seen_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                session_id,
-                person["person_id"],
-                csrf_token,
-                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            ),
-        )
-        record_audit(
-            conn,
-            actor_person_id=person["person_id"],
-            action="login",
-            entity_type="session",
-            entity_id=session_id,
-            summary="Signed in with council credentials",
-        )
+def authenticate_google_user(
+    conn: DbConnection,
+    config: PortalConfig,
+    verified_email: str,
+    client_ip: str = "127.0.0.1",
+) -> tuple[dict[str, Any] | None, str]:
+    """Authenticate a verified Google email if registered, active, and past initial password setup."""
+    try:
+        email = normalize_email(verified_email or "")
+    except ValueError:
+        return None, "not_registered"
 
-    return {
-        "must_change_password": bool(person["must_change_password"]),
-        "session_id": session_id,
-        "csrf_token": csrf_token,
-        "person_id": person["person_id"],
-    }, ""
+    bucket = f"google-login:{client_ip}:{email}"
+    allowed, _ = check_rate_limit(
+        conn,
+        bucket,
+        config.login_rate_limit_attempts,
+        config.login_rate_limit_window_seconds,
+    )
+    if not allowed:
+        return None, "rate_limited"
+
+    matches = conn.execute("SELECT * FROM persons WHERE lower(trim(email)) = lower(?)", (email,)).fetchall()
+    person = matches[0] if len(matches) == 1 else None
+    if not person:
+        return None, "not_registered"
+    if not person["is_active"]:
+        return None, "inactive"
+    if not _has_active_role(conn, person["person_id"], config.academic_year):
+        return None, "no_role"
+    if bool(person["must_change_password"]):
+        return None, "first_login"
+
+    reset_rate_limit(conn, bucket)
+    return _create_user_session(
+        conn, config, person, changed_fields={"method": "google"}, summary="Signed in with Google"
+    ), ""
 
 
 def resolve_user_context(

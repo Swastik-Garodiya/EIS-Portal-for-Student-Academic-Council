@@ -270,6 +270,14 @@ dd { margin: 0; }
 .login-card h2 { font-size: 2rem; margin: 0 0 .2rem; }
 .login-card form { max-width: none; }
 .login-card button { width: 100%; padding: .9rem; font-size: 1.15rem; background: linear-gradient(90deg, var(--grape), var(--coral)); }
+.login-alert { background: #fff3f5; border: 2px solid #ffc2cb; color: #9a1f38; padding: .7rem 1rem; border-radius: var(--round-sm); font-weight: 700; margin: .8rem 0; }
+.login-divider { display: flex; align-items: center; gap: .9rem; margin: 1.1rem 0; color: var(--muted); font-size: .92rem; font-weight: 700; }
+.login-divider::before, .login-divider::after { content: ""; flex: 1; height: 2px; background: var(--line); border-radius: 99px; }
+.google-btn { display: flex; align-items: center; justify-content: center; gap: .7rem; width: 100%; padding: .82rem 1.2rem; border-radius: 99px; background: #ffffff; color: var(--ink); border: 2px solid #ddd8f3; box-shadow: 0 4px 0 #e4e1f5; font-size: 1.05rem; font-weight: 800; text-decoration: none; transition: transform .12s, box-shadow .12s, background .12s, border-color .12s; }
+.google-btn:hover { background: #faf8ff; border-color: #c9bdf7; transform: translateY(-2px); }
+.google-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #e4e1f5; }
+.google-icon { width: 1.3rem; height: 1.3rem; flex: none; }
+.login-forgot { display: inline-block; margin-top: 1rem; font-size: .95rem; }
 
 /* Tutor test */
 button.secondary, .btn.secondary { background: white; color: var(--navy); border: 2px solid var(--line); box-shadow: 0 4px 0 var(--line); }

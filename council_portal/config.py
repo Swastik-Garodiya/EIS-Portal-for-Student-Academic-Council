@@ -172,6 +172,11 @@ class PortalConfig:
     supabase_url: str = field(default_factory=lambda: os.getenv("SUPABASE_URL", ""))
     supabase_key: str = field(default_factory=lambda: os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""), repr=False)
     supabase_bucket: str = field(default_factory=lambda: os.getenv("SUPABASE_STORAGE_BUCKET", ""))
+    google_client_id: str = field(default_factory=lambda: os.environ.get("GOOGLE_CLIENT_ID", "").strip())
+    google_client_secret: str = field(
+        default_factory=lambda: os.environ.get("GOOGLE_CLIENT_SECRET", "").strip(), repr=False
+    )
+    google_redirect_uri: str = field(default_factory=lambda: os.environ.get("GOOGLE_REDIRECT_URI", "").strip())
     upload_dir: Path = field(
         default_factory=lambda: Path(
             os.environ.get("EUROTOOLS_UPLOAD_DIR", str(BASE_DIR / "data" / "private_uploads"))
@@ -214,3 +219,7 @@ class PortalConfig:
     def is_postgres(self) -> bool:
         url = (self.database_url or "").strip().lower()
         return url.startswith("postgres://") or url.startswith("postgresql://")
+
+    @property
+    def google_oauth_enabled(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret)
