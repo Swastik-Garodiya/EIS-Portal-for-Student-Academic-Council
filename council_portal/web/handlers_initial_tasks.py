@@ -61,14 +61,13 @@ def task_row(conn, year, person_id, role):
 def council_members(conn, year, roles):
     if not roles:
         return []
-    marks = ",".join("?" for _ in roles)
-    return conn.execute(
-        f"""SELECT p.person_id,p.full_name,ra.role_code,ra.grade,ra.section FROM role_assignments ra
-        JOIN persons p ON p.person_id=ra.person_id
-        WHERE ra.academic_year=? AND ra.is_active=1 AND p.is_active=1 AND ra.role_code IN ({marks})
-        ORDER BY ra.role_code,ra.grade,ra.section,p.full_name""",
-        (year, *roles),
-    ).fetchall()
+    members = conn.memo(("active_members", year), lambda: conn.execute(
+        """SELECT p.person_id,p.full_name,ra.role_code,ra.grade,ra.section FROM role_assignments ra
+           JOIN persons p ON p.person_id=ra.person_id
+           WHERE ra.academic_year=? AND ra.is_active=1 AND p.is_active=1
+           ORDER BY ra.role_code,ra.grade,ra.section,p.full_name""", (year,)
+    ).fetchall())
+    return [member for member in members if member["role_code"] in roles]
 
 
 def require_member_role(conn, year, person_id, role):
@@ -98,18 +97,19 @@ def class_label(member):
     return f"{member['grade']}-{member['section']}" if member["section"] else str(member["grade"])
 
 
-def chapter_tasks(conn, year, person_id):
-    """A curator's chapters in the order they were allotted. Read for every curator at once and shared."""
+def chapter_tasks(conn, year, person_id, *, by_deadline=False):
+    order = "ca.deadline,ct.created_at" if by_deadline else "ct.created_at"
+
     def load():
         by_curator = {}
         for r in conn.execute(
-                """SELECT ct.curator_person_id,ct.chapter_task_id,ct.status,cc.chapter_title,ca.grade,ca.subject,ca.deadline
+                f"""SELECT ct.curator_person_id,ct.chapter_task_id,ct.status,cc.chapter_title,ca.grade,ca.subject,ca.deadline
                 FROM chapter_tasks ct JOIN curriculum_assignments ca ON ca.assignment_id=ct.assignment_id
                 JOIN curriculum_chapters cc ON cc.chapter_id=ct.chapter_id
-                WHERE ca.academic_year=? ORDER BY ct.created_at""", (year,)).fetchall():
+                WHERE ca.academic_year=? ORDER BY {order}""", (year,)).fetchall():
             by_curator.setdefault(r["curator_person_id"], []).append(r)
         return by_curator
-    return conn.memo(("chapter_tasks_by_allotment", year), load).get(person_id, [])
+    return conn.memo(("chapter_tasks", year, by_deadline), load).get(person_id, [])
 
 
 def case_view(number):
@@ -286,7 +286,7 @@ def register_initial_task_routes(router):
             dates = []
             for role in TRACKED_ROLES:
                 dates += field(f"{role_label(role)}: due on", f"due_{role}", kind="date",
-                               value=get_setting(conn, f"{DUE_KEY}.{role}") or get_setting(conn, DUE_KEY), required=False)
+                               value=due_for(conn, role), required=False)
             items.append(("Due Dates", form(req, BASE + "/settings", hidden("key", "due") + dates, "Save Due Dates")))
         if items:
             body.append(element("h2", "Cell Progress"))

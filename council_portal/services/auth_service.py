@@ -257,28 +257,29 @@ def resolve_user_context(
 ) -> UserContext | None:
     if not session_id:
         return None
-    sess = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
-    if not sess:
+    rows = conn.execute(
+        """SELECT s.expires_at, s.last_seen_at, s.csrf_token, p.person_id, p.sr_number,
+                  p.full_name, p.email, p.photo_url, p.is_active, p.is_backend_operator,
+                  r.assignment_id, r.academic_year, r.role_code, r.cell, r.grade, r.section
+           FROM sessions s JOIN persons p ON p.person_id=s.person_id
+           LEFT JOIN role_assignments r ON r.person_id=p.person_id AND r.academic_year=? AND r.is_active=1
+           WHERE s.session_id=? ORDER BY r.assignment_id""",
+        (config.academic_year, session_id),
+    ).fetchall()
+    if not rows:
+        return None
+    person = rows[0]
+    if person["expires_at"] < utc_now_iso():
+        logout_session(conn, session_id)
+        return None
+    if not person["is_active"]:
         return None
 
-    now_iso = utc_now_iso()
-    if sess["expires_at"] < now_iso:
-        conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+    role_fields = ("assignment_id", "academic_year", "role_code", "cell", "grade", "section", "is_active")
+    roles = [{key: row[key] for key in role_fields} for row in rows if row["role_code"] in ROLE_DEFINITIONS]
+    if not roles:
         return None
-
-    person = load_person_with_roles(conn, sess["person_id"], config.academic_year)
-    if not person or not person["is_active"]:
-        return None
-    if not person["roles"]:
-        return None
-
-    role_codes = [r["role_code"] for r in person["roles"]]
-    active_role = (
-        active_role_override
-        if active_role_override in role_codes
-        else (role_codes[0] if role_codes else "backend_operator")
-    )
-
+    role_codes = [role["role_code"] for role in roles]
     ctx = UserContext(
         person_id=person["person_id"],
         sr_number=person["sr_number"],
@@ -287,12 +288,12 @@ def resolve_user_context(
         photo_url=person["photo_url"],
         is_active=bool(person["is_active"]),
         is_backend_operator=bool(person["is_backend_operator"]),
-        roles=person["roles"],
-        active_role_code=active_role,
-        csrf_token=sess["csrf_token"],
+        roles=roles,
+        active_role_code=active_role_override if active_role_override in role_codes else role_codes[0],
+        csrf_token=person["csrf_token"],
         session_id=session_id,
     )
-    touch_session(conn, session_id, sess["last_seen_at"])
+    touch_session(conn, session_id, person["last_seen_at"])
     ctx.locked = is_locked(conn, config.academic_year, ctx)
     return ctx
 

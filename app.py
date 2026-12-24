@@ -178,7 +178,6 @@ def cmd_serve(config: PortalConfig, host: str, port: int) -> None:
                 "Refusing to serve production traffic without a valid PostgreSQL connection URL."
             )
 
-    apply_migrations(config)
     app = create_app(config)
     stop_event = threading.Event()
     worker_thread = threading.Thread(target=_mail_worker_loop, args=(config, stop_event), daemon=True)

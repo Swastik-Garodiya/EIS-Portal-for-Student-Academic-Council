@@ -10,7 +10,7 @@ from council_portal.domain import now_ist, week_monday
 from council_portal.initial_tasks import TASKS, TRACKED_ROLES
 from council_portal.services.access_service import can_manage_access, initial_first_on
 from council_portal.services.auth_service import get_my_activity
-from council_portal.web.handlers_initial_tasks import DUE_KEY, due_for
+from council_portal.web.handlers_initial_tasks import chapter_tasks, council_members, due_for
 from council_portal.web.templates import component, role_label
 
 IT = "/council/initial-tasks"
@@ -49,17 +49,7 @@ def initial_row(conn, year, pid, role):
 
 
 def chapters(conn, year, pid):
-    """A curator's chapters, earliest deadline first. Read for every curator at once and shared."""
-    def load():
-        by_curator = {}
-        for r in conn.execute(
-                """SELECT ct.curator_person_id,ct.chapter_task_id,ct.status,cc.chapter_title,ca.grade,ca.subject,ca.deadline
-                FROM chapter_tasks ct JOIN curriculum_assignments ca ON ca.assignment_id=ct.assignment_id
-                JOIN curriculum_chapters cc ON cc.chapter_id=ct.chapter_id
-                WHERE ca.academic_year=? ORDER BY ca.deadline,ct.created_at""", (year,)).fetchall():
-            by_curator.setdefault(r["curator_person_id"], []).append(r)
-        return by_curator
-    return conn.memo(("chapters", year), load).get(pid, [])
+    return chapter_tasks(conn, year, pid, by_deadline=True)
 
 
 def initial_card(conn, year, ctx, role, today):
@@ -104,12 +94,10 @@ def initial_card(conn, year, ctx, role, today):
             card["href"] = None
         else:
             at, label, kind = {None: (0, "Not started", "todo"), "assigned": (1, "Case assigned", "todo"),
-                               "draft": (1 if role == "analyst" else 2, "Draft saved", "progress"),
-                               "submitted": (3 if role == "analyst" else 3, "Submitted for review", "review"),
+                               "draft": (2, "Draft saved", "progress"),
+                               "submitted": (3, "Submitted for review", "review"),
                                "returned": (1, "Returned for changes", "alert"),
                                "accepted": (4, "Accepted", "done")}[status]
-            if role == "analyst" and status == "draft":
-                at = 2
             action = {None: "Start my task", "assigned": "Start my case study", "draft": "Continue my task",
                       "returned": "Make the changes"}.get(status, "View my task")
         if role == "analyst" and review.get("total") is not None:
@@ -118,14 +106,6 @@ def initial_card(conn, year, ctx, role, today):
             card["note"] = "Reviewer's comment: " + review["comment"]
     card.update(stepIndex=at, status=label, statusKind=kind, action=action)
     return card
-
-
-def members(conn, year, roles):
-    everyone = conn.memo(("active_members", year), lambda: conn.execute(
-        """SELECT p.person_id,p.full_name,ra.role_code,ra.grade,ra.section FROM role_assignments ra
-        JOIN persons p ON p.person_id=ra.person_id WHERE ra.academic_year=? AND ra.is_active=1 AND p.is_active=1""",
-        (year,)).fetchall())
-    return [m for m in everyone if m["role_code"] in roles]
 
 
 def post_done(conn, year, pid, role):
@@ -142,7 +122,7 @@ def council_card(conn, year, ctx, today):
         return None
     groups = []
     for role, name, colour in posts:
-        people = members(conn, year, [role])
+        people = council_members(conn, year, [role])
         done = sum(post_done(conn, year, m["person_id"], role) for m in people)
         groups.append(dict(post=name, key=role, done=done, total=len(people), color=colour,
                            dueIso=due_for(conn, role)))
@@ -202,9 +182,7 @@ def nice_day(value):
     return f"{date.fromisoformat(value):%a %d %b}"
 
 
-def rep_points(conn, year, pid):
-    requests = count(conn, "SELECT 1 FROM mentoring_requests WHERE academic_year=? AND originating_person_id=?", (year, pid))
-    feedback = count(conn, "SELECT 1 FROM mentoring_feedback_tasks WHERE rep_person_id=? AND status='submitted'", (pid,))
+def rep_points(conn, year, pid, requests, feedback):
     review = conn.execute("SELECT status FROM initial_tasks WHERE academic_year=? AND person_id=? AND role_code IN ('class_rep','grade_rep')",
                           (year, pid)).fetchone()
     bonus = {"submitted": 20, "accepted": 30}.get(review["status"] if review else "", 0)
@@ -296,15 +274,19 @@ def member_view(conn, year, ctx, role, today):
             """SELECT subject,chapter_topic,concern_kind,status,created_at FROM mentoring_requests
             WHERE academic_year=? AND originating_person_id=? ORDER BY created_at DESC""", (year, pid)).fetchall()
         concerns = sum(r["concern_kind"] == "other_academic" for r in reqs)
-        feedback_done = count(conn, "SELECT 1 FROM mentoring_feedback_tasks WHERE rep_person_id=? AND status='submitted'", (pid,))
-        feedback_due = count(conn, "SELECT 1 FROM mentoring_feedback_tasks WHERE rep_person_id=? AND status='pending'", (pid,))
+        feedback = {r["status"]: r["total"] for r in conn.execute(
+            "SELECT status, COUNT(*) AS total FROM mentoring_feedback_tasks WHERE rep_person_id=? GROUP BY status",
+            (pid,),
+        ).fetchall()}
+        feedback_done = feedback.get("submitted", 0)
+        feedback_due = feedback.get("pending", 0)
         row = initial_row(conn, year, pid, role)
         status = row["status"] if row else None
         earned |= {k for k, ok in [("first_request", any(r["concern_kind"] == "mentoring" for r in reqs)),
                                     ("review_submitted", status in ("submitted", "accepted")), ("review_accepted", status == "accepted"),
                                     ("three_feedback", feedback_done >= 3), ("three_concerns", concerns >= 3),
                                     ("five_requests", len(reqs) >= 5), ("early_bird", early(conn, year, pid, role))] if ok}
-        rating = dict(label="My contribution points", score=rep_points(conn, year, pid), outOf=None,
+        rating = dict(label="My contribution points", score=rep_points(conn, year, pid, len(reqs), feedback_done), outOf=None,
                       basis="5 for each request or concern, 10 for each feedback, 20 for your review (30 once accepted)")
         scheduled = sum(r["status"] in ("scheduled", "closed", "resolved") for r in reqs if r["concern_kind"] == "mentoring")
         progress = [dict(label="Session feedback given", done=feedback_done, total=feedback_done + feedback_due, color="sun"),
