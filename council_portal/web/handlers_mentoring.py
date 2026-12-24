@@ -10,12 +10,20 @@ from council_portal.services.mentoring_service import (
     _check_meeting_conflicts, change_meeting, find_meeting, lock_schedule, mark_meeting_done,
 )
 from council_portal.services.mail_service import enqueue_mail_events, get_active_role_person_ids
-from council_portal.services.auth_service import record_activity
+from council_portal.services.auth_service import record_activity, record_audit, update_activity_state
 from council_portal.web.templates import assignment, component, element, field, form, panels, table
 from council_portal.web.handlers_ops import page, require, week_grid
 from council_portal.web.router import Response
 
 BASE = "/council/mentoring"
+SUBMITTED_REQUESTS = BASE + "?panel=requests"
+DELETABLE_REQUEST = """
+    source='portal' AND concern_kind='mentoring' AND status='open'
+    AND NOT EXISTS (
+        SELECT 1 FROM mentoring_series_requests AS link
+        WHERE link.request_id=mentoring_requests.request_id
+    )
+"""
 RATING_CHOICES = [("", "Choose a rating"), ("5", "5 stars: excellent"), ("4", "4 stars: very helpful"),
                   ("3", "3 stars: helpful"), ("2", "2 stars: a little helpful"), ("1", "1 star: not helpful")]
 
@@ -133,19 +141,25 @@ def register_mentoring_routes(router):
         if manager or req.ctx.has_role("class_rep"):
             parts.append(("Session Feedbacks", detail or element("p", "No feedback yet.")))
         rows = req.conn.execute(
-            "SELECT grade,subject,chapter_topic,difficulty,status FROM mentoring_requests WHERE academic_year=? AND (originating_person_id=? OR ?=1) ORDER BY created_at DESC",
-            (req.config.academic_year, req.ctx.person_id, int(manager)),
+            f"""SELECT request_id,grade,subject,chapter_topic,difficulty,status,
+                       CASE WHEN originating_person_id=? AND {DELETABLE_REQUEST} THEN 1 ELSE 0 END AS can_delete
+                FROM mentoring_requests WHERE academic_year=? AND (originating_person_id=? OR ?=1)
+                ORDER BY created_at DESC""",
+            (req.ctx.person_id, req.config.academic_year, req.ctx.person_id, int(manager)),
         ).fetchall()
+        request_rows = []
+        for row in rows:
+            action = element(
+                "a", "Delete", href=f"{BASE}/requests/{row['request_id']}/delete",
+                **{"aria-label": f"Delete request for {row['subject']}: {row['chapter_topic']}"},
+            ) if row["can_delete"] else ""
+            request_rows.append([row["grade"], row["subject"], row["chapter_topic"], row["difficulty"],
+                                 row["status"], action])
         parts.append(
             (
                 "Submitted Requests",
-                table(
-                    ["Grade", "Subject", "Topic", "Details", "Status"],
-                    (
-                        [r[k] for k in ("grade", "subject", "chapter_topic", "difficulty", "status")]
-                        for r in rows
-                    ),
-                ),
+                table(["Grade", "Subject", "Topic", "Details", "Status", "Actions"], request_rows)
+                if request_rows else element("p", "No submitted requests."),
             )
         )
         if manager:
@@ -173,8 +187,47 @@ def register_mentoring_routes(router):
                 sessions=sessions, token=req.ctx.csrf_token,
             ))))
         selected = "Scheduled Sessions" if req.query_one("panel") == "sessions" and manager else ""
-        body = panels(parts, selected) + element("h2", "Weekly Timetable") + week_grid(req, "student_support")
+        if req.query_one("panel") == "requests":
+            selected = "Submitted Requests"
+        notice = element("p", "Mentoring request deleted.", role="status") if req.query_one("deleted") else []
+        body = notice + panels(parts, selected) + element("h2", "Weekly Timetable") + week_grid(req, "student_support")
         return page(req, "Student Support", body)
+
+    @router.get(BASE + "/requests/{id}/delete")
+    def confirm_delete_request(req):
+        require(req, "mentor", "student_support_sec", "class_rep", "grade_rep")
+        row = req.conn.execute(
+            f"""SELECT subject,chapter_topic FROM mentoring_requests
+                WHERE request_id=? AND academic_year=? AND originating_person_id=? AND {DELETABLE_REQUEST}""",
+            (req.path_params["id"], req.config.academic_year, req.ctx.person_id),
+        ).fetchone()
+        if not row:
+            raise ValueError("Only your own open mentoring requests can be deleted before they are scheduled.")
+        return page(req, "Delete Mentoring Request", element(
+            "section",
+            element("p", f"Delete your request for {row['subject']} · {row['chapter_topic']}?"),
+            form(req, req.path, [], "Delete Request", submitClass="danger-button"),
+            element("a", "Cancel", href=SUBMITTED_REQUESTS),
+            className="card",
+        ))
+
+    @router.post(BASE + "/requests/{id}/delete")
+    def delete_request(req):
+        require(req, "mentor", "student_support_sec", "class_rep", "grade_rep")
+        request_id = req.path_params["id"]
+        with transaction(req.conn):
+            deleted = req.conn.execute(
+                f"""DELETE FROM mentoring_requests
+                    WHERE request_id=? AND academic_year=? AND originating_person_id=? AND {DELETABLE_REQUEST}""",
+                (request_id, req.config.academic_year, req.ctx.person_id),
+            )
+            if not deleted.rowcount:
+                raise ValueError("Only your own open mentoring requests can be deleted before they are scheduled.")
+            update_activity_state(req.conn, entity_type="mentoring_request", entity_id=request_id,
+                                  current_state="Deleted")
+            record_audit(req.conn, actor_person_id=req.ctx.person_id, action="mentoring_request_deleted",
+                         entity_type="mentoring_request", entity_id=request_id)
+        return Response.redirect(SUBMITTED_REQUESTS + "&deleted=1")
 
     @router.get(BASE + "/sessions/{id}/edit")
     def edit_session(req):
@@ -371,4 +424,4 @@ def register_mentoring_routes(router):
                     deep_link=BASE,
                     details_lines=[f"Topic: {f('topic').strip()}"],
                 )
-        return Response.redirect(BASE)
+        return Response.redirect(SUBMITTED_REQUESTS if kind == "request" else BASE)

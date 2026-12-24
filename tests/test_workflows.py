@@ -256,6 +256,9 @@ class PortalWorkflow(unittest.TestCase):
         schedule = dict(details, csrf_token=token, date="2030-04-01", slot="Assembly",
                         venue="Innovation Lab", chapter="Numbers", mentor=mentor_id, request_id=request_id)
         self.assertEqual(admin.post(base + "/schedule", data=schedule)[0], 303)
+        delete_request = base + "/requests/" + request_id + "/delete"
+        self.assertNotIn(delete_request, rep.get(base + "?panel=requests")[2])
+        self.assertEqual(rep.post(delete_request, data=dict(csrf_token=rep_token))[0], 400)
         meeting = self.conn.execute("SELECT meeting_id,version FROM mentoring_meetings").fetchone()
         actions = base + "/sessions/" + meeting["meeting_id"]
         old = dict(version=meeting["version"], csrf_token=token)
@@ -269,6 +272,41 @@ class PortalWorkflow(unittest.TestCase):
         self.assertEqual(admin.post(base + "/schedule", data=schedule)[0], 303)
         statuses = self.conn.execute("SELECT status FROM mentoring_meetings ORDER BY status").fetchall()
         self.assertEqual([row["status"] for row in statuses], ["cancelled", "scheduled"])
+
+    def test_request_owner_can_delete_an_open_mentoring_request(self):
+        rep_id, rep, token = self.member("class_rep", 8)
+        _, admin, admin_token = self.member("general_sec")
+        base = "/council/mentoring"
+        submitted = base + "?panel=requests"
+        details = dict(csrf_token=token, grade=8, section="A", subject="Math", topic="Integers",
+                       details="Practice", attendees="Asha")
+        self.assertEqual(rep.post(base + "/request", data=details)[1]["location"], submitted)
+        self.assertEqual(rep.post(base + "/concern", data=details)[0], 303)
+        rows = {row["concern_kind"]: row["request_id"] for row in self.conn.execute(
+            "SELECT concern_kind,request_id FROM mentoring_requests"
+        ).fetchall()}
+        request_id = rows["mentoring"]
+        path = base + "/requests/" + request_id + "/delete"
+        concern_path = base + "/requests/" + rows["other_academic"] + "/delete"
+        page = rep.get(submitted)[2]
+        self.assertIn(path, page)
+        self.assertNotIn(concern_path, page)
+        self.assertNotIn(path, admin.get(submitted)[2])
+        self.assertEqual(rep.get(path)[0], 200)
+        self.assertEqual(rep.post(path)[0], 403)
+        self.assertEqual(admin.post(path, data=dict(csrf_token=admin_token))[0], 400)
+        self.assertEqual(rep.post(concern_path, data=dict(csrf_token=token))[0], 400)
+
+        response = rep.post(path, data=dict(csrf_token=token))
+        self.assertEqual(response[1]["location"], submitted + "&deleted=1")
+        self.assertIn("Mentoring request deleted.", rep.get(response[1]["location"])[2])
+        self.assertEqual(rep.post(path, data=dict(csrf_token=token))[0], 400)
+        remaining = self.conn.execute("SELECT request_id FROM mentoring_requests").fetchall()
+        self.assertEqual([row["request_id"] for row in remaining], [rows["other_academic"]])
+        activity = self.conn.execute(
+            "SELECT person_id,current_state FROM activity_entries WHERE entity_id=?", (request_id,)
+        ).fetchone()
+        self.assertEqual(dict(activity), {"person_id": rep_id, "current_state": "Deleted"})
 
     def test_removing_member_revokes_portal_access(self):
         admin_id, admin, token = self.member("general_sec")
