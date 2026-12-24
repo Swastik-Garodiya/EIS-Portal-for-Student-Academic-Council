@@ -9,7 +9,7 @@ from council_portal.services.scheduling import candidates, require_candidate
 from council_portal.services.mentoring_service import (
     _check_meeting_conflicts, change_meeting, find_meeting, lock_schedule, mark_meeting_done,
 )
-from council_portal.services.mail_service import enqueue_mail_events
+from council_portal.services.mail_service import enqueue_mail_events, get_active_role_person_ids
 from council_portal.services.auth_service import record_activity
 from council_portal.web.templates import assignment, component, element, field, form, panels, table
 from council_portal.web.handlers_ops import page, require, week_grid
@@ -353,4 +353,22 @@ def register_mentoring_routes(router):
                 link_url=BASE,
                 current_state="Submitted",
             )
+            sec_ids = [
+                pid
+                for pid in get_active_role_person_ids(req.conn, req.config.academic_year, ["student_support_sec"])
+                if pid != req.ctx.person_id
+            ]
+            if sec_ids:
+                kind_label = "Academic concern" if kind == "concern" else "Mentoring request"
+                enqueue_mail_events(
+                    req.conn,
+                    req.config,
+                    event_type="mentoring_request_submitted",
+                    event_key=f"mentoring_req:{identifier}",
+                    recipient_person_ids=sec_ids,
+                    subject=f"New {kind_label.lower()}: Grade {grade}-{section} {f('subject').strip()}",
+                    next_action="Open Student Support in the portal to review and schedule a session if needed.",
+                    deep_link=BASE,
+                    details_lines=[f"Topic: {f('topic').strip()}"],
+                )
         return Response.redirect(BASE)

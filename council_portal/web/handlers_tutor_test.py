@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from council_portal.db import transaction, utc_now_iso
 from council_portal.services.auth_service import record_activity, record_audit
+from council_portal.services.mail_service import enqueue_mail_events, get_active_role_person_ids
 from council_portal.tutor_test import (
     DECISIONS, GRACE_SECONDS, MINUTES, ORAL_CRITERIA, PASS_PERCENT, QUESTION_COUNT, SUBJECT_STYLE,
     band, build_paper, clean_answers, custom_questions, deadline_for, grade_window, iso, member_grade,
@@ -393,7 +394,24 @@ def register_tutor_test_routes(router):
                 raw = {q["id"]: req.form_one("q_" + q["id"]) for q in paper if req.form_one("q_" + q["id"]) != ""}
                 answers = {**json.loads(row["answers_json"] or "{}"), **clean_answers(paper, raw)}
                 with transaction(conn):
-                    finish(conn, row, answers)
+                    if finish(conn, row, answers):
+                        sec_ids = [
+                            pid
+                            for pid in get_active_role_person_ids(
+                                conn, req.config.academic_year, ["student_support_sec"]
+                            )
+                            if pid != row["person_id"]
+                        ]
+                        if sec_ids:
+                            enqueue_mail_events(
+                                conn, req.config,
+                                event_type="tutor_test_oral_pending",
+                                event_key=f"tutor_oral_pending:{row['attempt_id']}",
+                                recipient_person_ids=sec_ids,
+                                subject=f"Tutor Test ready for oral check: {row['full_name']} ({row['subject']})",
+                                next_action="Open Tutor Test in the portal to record the oral check and final result.",
+                                deep_link=f"{BASE}/{row['attempt_id']}",
+                            )
             else:
                 close_expired(conn, req.config.academic_year, row["person_id"])
         return Response.redirect(f"{BASE}/{row['attempt_id']}")
@@ -437,6 +455,20 @@ def register_tutor_test_routes(router):
                          effective_owner_person_id=row["person_id"])
             if any(m["person_id"] == row["person_id"] for m in council_members(conn, year, ["mentor"])):
                 record_mentor_result(conn, year, row["person_id"], decision, summary, ctx.person_id, now)
+            enqueue_mail_events(
+                conn, req.config,
+                event_type="tutor_test_assessed",
+                event_key=f"tutor_assessed:{row['attempt_id']}:{decision}:{now}",
+                recipient_person_ids=[row["person_id"]],
+                subject=f"Tutor Test result ({row['subject']}): {DECISIONS[decision]}",
+                next_action=(
+                    "Open your dashboard to see your updated status."
+                    if decision == "passed"
+                    else "Open Tutor Test in the portal to review your feedback and retake the test."
+                ),
+                deep_link=f"{BASE}/{row['attempt_id']}",
+                details_lines=[summary],
+            )
         return Response.redirect(f"{BASE}/{row['attempt_id']}")
 
     @router.post(BASE + "/questions")

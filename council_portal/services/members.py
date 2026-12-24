@@ -4,6 +4,7 @@ from council_portal.config import ALL_GRADES, DEFAULT_SECTIONS, ROLE_DEFINITIONS
 from council_portal.db import transaction, utc_now_iso
 from council_portal.security import normalize_email
 from council_portal.services.auth_service import load_person_with_roles, record_audit
+from council_portal.services.mail_service import enqueue_mail_events
 
 
 def save_member(
@@ -20,7 +21,7 @@ def save_member(
 
 def write_member(
     conn, config, *, role, email, sr_no="", name="", grade="", section="",
-    person_id=None, assignment_id=None,
+    person_id=None, assignment_id=None, send_welcome: bool = True,
 ):
     """Create or update an account within the caller's transaction."""
     labels = {info["label"].lower(): code for code, info in ROLE_DEFINITIONS.items()}
@@ -66,6 +67,17 @@ def write_member(
             (uuid4().hex, person_id, config.academic_year, role, ROLE_DEFINITIONS[role]["cell"],
              grade, section, now, now),
         )
+        if send_welcome:
+            enqueue_mail_events(
+                conn, config,
+                event_type="member_welcome",
+                event_key=f"welcome:{person_id}:{config.academic_year}",
+                recipient_person_ids=[person_id],
+                subject=f"Welcome to the Student Academic Council ({ROLE_DEFINITIONS[role]['label']})",
+                next_action="Sign in with your registered Google account to view your dashboard and initial task.",
+                deep_link="/activity",
+                details_lines=[f"Post: {ROLE_DEFINITIONS[role]['label']} ({ROLE_DEFINITIONS[role]['cell']})"],
+            )
     else:
         conn.execute(
             "UPDATE persons SET sr_number=?,email=?,full_name=?,updated_at=? WHERE person_id=?",

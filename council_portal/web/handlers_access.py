@@ -10,6 +10,7 @@ from council_portal.services.access_service import (
     LOCKABLE_ROLES, MODE_KEY, can_manage_access, initial_first_on, login_activity,
 )
 from council_portal.services.auth_service import record_audit
+from council_portal.services.mail_service import enqueue_mail_events
 from council_portal.web.dashboard import CELL_COLOURS, chapters, initial_row
 from council_portal.web.handlers_initial_tasks import STATUS_LABELS, class_label, due_for
 from council_portal.web.handlers_ops import page
@@ -103,7 +104,7 @@ def access_model(req):
                 done=req.query_one("done"))
 
 
-def unlock(conn, year, actor, person_ids, unlocked):
+def unlock(conn, config, year, actor, person_ids, unlocked):
     now = utc_now_iso()
     with transaction(conn):
         for pid in person_ids:
@@ -112,6 +113,15 @@ def unlock(conn, year, actor, person_ids, unlocked):
                                     (year, pid)).fetchone():
                     conn.execute("INSERT INTO member_unlocks(academic_year,person_id,unlocked_by_person_id,unlocked_at) "
                                  "VALUES (?,?,?,?)", (year, pid, actor, now))
+                    enqueue_mail_events(
+                        conn, config,
+                        event_type="dashboard_unlocked",
+                        event_key=f"unlock:{year}:{pid}:{now}",
+                        recipient_person_ids=[pid],
+                        subject="Your full council dashboard is now unlocked",
+                        next_action="Sign in to the portal to access your full council dashboard, calendar, and regular tasks.",
+                        deep_link="/activity",
+                    )
             else:
                 conn.execute("DELETE FROM member_unlocks WHERE academic_year=? AND person_id=?", (year, pid))
             record_audit(conn, actor_person_id=actor, action="dashboard_unlocked" if unlocked else "dashboard_locked",
@@ -133,7 +143,7 @@ def register_access_routes(router):
         if action == "verified":
             model = access_model(req)["access"]
             ids = sorted({x["id"] for x in model["rows"] if x["verified"] and not x["unlocked"]})
-            unlock(conn, year, req.ctx.person_id, ids, True)
+            unlock(conn, req.config, year, req.ctx.person_id, ids, True)
             return Response.redirect(f"{BASE}?tab=access&done=bulk{len(ids)}")
         pid = req.form_one("person_id")
         known = {r["person_id"] for r in login_activity(conn, year, LOCKABLE_ROLES)}
@@ -141,7 +151,7 @@ def register_access_routes(router):
             raise ValueError("Choose a council member with an initial task.")
         if action not in ("unlock", "lock"):
             raise ValueError("Choose Unlock or Lock.")
-        unlock(conn, year, req.ctx.person_id, [pid], action == "unlock")
+        unlock(conn, req.config, year, req.ctx.person_id, [pid], action == "unlock")
         return Response.redirect(f"{BASE}?tab=access&done={action}")
 
     @router.post(BASE + "/mode")

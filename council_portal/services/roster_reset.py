@@ -36,6 +36,6 @@ def reset_roster(conn, config, student, staff, *, backup=None):
         else:
             for table in RESET_TABLES:
                 conn.execute(f"DELETE FROM {table}")
-        write_member(conn, config, role="general_sec", **student)
-        write_member(conn, config, role="academic_head", **staff)
+        write_member(conn, config, role="general_sec", send_welcome=False, **student)
+        write_member(conn, config, role="academic_head", send_welcome=False, **staff)
         return reset_summary(conn)

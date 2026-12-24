@@ -2,18 +2,28 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from email.utils import formataddr
 import json
 import logging
-import os
-import ssl
-from email.utils import formataddr
 import smtplib
+import ssl
 import uuid
-from email.message import EmailMessage
 from typing import Any, Callable
 
 from council_portal.config import PortalConfig
 from council_portal.db import DbConnection, get_setting, set_setting, utc_now_iso
+
+MAX_MAIL_ATTEMPTS = 5
+RETRY_BACKOFF_SECONDS = (60, 300, 900, 3600)
+
+
+def _next_retry_iso(attempts: int) -> str:
+    if attempts >= MAX_MAIL_ATTEMPTS:
+        return ""
+    delay = RETRY_BACKOFF_SECONDS[min(max(attempts - 1, 0), len(RETRY_BACKOFF_SECONDS) - 1)]
+    return (datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat()
 
 
 def get_active_role_person_ids(conn: DbConnection, academic_year: str, role_codes: list[str]) -> list[str]:
@@ -121,7 +131,7 @@ def enqueue_mail_events(
                     event_key,
                     pid,
                     email,
-                    config.school_sender,
+                    config.effective_sender,
                     subject,
                     body_text,
                     deep_link,
@@ -191,11 +201,11 @@ def _send_via_fixture_mailbox(config: PortalConfig, mail_row: Any) -> str:
 
 
 def _send_via_smtp(config: PortalConfig, mail_row: Any) -> str:
-    if not config.smtp_user or not config.smtp_password:
+    if not config.smtp_configured:
         logging.warning("Gmail delivery unavailable. Configure SMTP_USER and SMTP_APP_PASSWORD.")
         raise ValueError("Gmail delivery is not configured.")
     msg = EmailMessage()
-    msg["From"] = formataddr((os.getenv("SMTP_FROM_NAME") or "Student Academic Council", config.smtp_user))
+    msg["From"] = formataddr((config.smtp_from_name, config.smtp_user))
     msg["To"] = mail_row["recipient_email"]
     msg["Subject"] = mail_row["subject"]
     msg.set_content(mail_row["body_text"])
@@ -219,16 +229,18 @@ def process_pending_mail(
     if is_mail_paused(conn):
         return {"sent": 0, "failed": 0, "ambiguous": 0, "skipped_paused": 1}
 
+    now_check = utc_now_iso()
     locking = " FOR UPDATE SKIP LOCKED" if conn.dialect == "postgres" else ""
     rows = conn.execute(
         """
         SELECT * FROM mail_events
         WHERE status = 'pending'
+           OR (status = 'failed' AND attempts < ? AND next_retry_at <> '' AND next_retry_at <= ?)
         ORDER BY created_at ASC
         LIMIT ?
         """
         + locking,
-        (limit,),
+        (MAX_MAIL_ATTEMPTS, now_check, limit),
     ).fetchall()
 
     stats = {"sent": 0, "failed": 0, "ambiguous": 0, "skipped_paused": 0}
@@ -242,7 +254,7 @@ def process_pending_mail(
                     conn.execute(
                         """
                         UPDATE mail_events
-                        SET status = 'sent', attempts = ?, provider_ref = ?, last_error = '', sent_at = ?
+                        SET status = 'sent', attempts = ?, provider_ref = ?, last_error = '', next_retry_at = '', sent_at = ?
                         WHERE mail_id = ?
                         """,
                         (attempts, ref_or_err, now, row["mail_id"]),
@@ -252,7 +264,7 @@ def process_pending_mail(
                     conn.execute(
                         """
                         UPDATE mail_events
-                        SET status = 'ambiguous', attempts = ?, last_error = ?
+                        SET status = 'ambiguous', attempts = ?, last_error = ?, next_retry_at = ''
                         WHERE mail_id = ?
                         """,
                         (attempts, ref_or_err, row["mail_id"]),
@@ -262,10 +274,10 @@ def process_pending_mail(
                     conn.execute(
                         """
                         UPDATE mail_events
-                        SET status = 'failed', attempts = ?, last_error = ?
+                        SET status = 'failed', attempts = ?, last_error = ?, next_retry_at = ?
                         WHERE mail_id = ?
                         """,
-                        (attempts, ref_or_err, row["mail_id"]),
+                        (attempts, ref_or_err, _next_retry_iso(attempts), row["mail_id"]),
                     )
                     stats["failed"] += 1
                 continue
@@ -278,7 +290,7 @@ def process_pending_mail(
             conn.execute(
                 """
                 UPDATE mail_events
-                SET status = 'sent', attempts = ?, provider_ref = ?, last_error = '', sent_at = ?
+                SET status = 'sent', attempts = ?, provider_ref = ?, last_error = '', next_retry_at = '', sent_at = ?
                 WHERE mail_id = ?
                 """,
                 (attempts, provider_ref, now, row["mail_id"]),
@@ -291,10 +303,10 @@ def process_pending_mail(
             conn.execute(
                 """
                 UPDATE mail_events
-                SET status = 'failed', attempts = ?, last_error = ?
+                SET status = 'failed', attempts = ?, last_error = ?, next_retry_at = ?
                 WHERE mail_id = ?
                 """,
-                (attempts, str(exc)[:500], row["mail_id"]),
+                (attempts, str(exc)[:500], _next_retry_iso(attempts), row["mail_id"]),
             )
             stats["failed"] += 1
 
@@ -306,7 +318,7 @@ def retry_failed_mail(conn: DbConnection, mail_id: str) -> bool:
     cur = conn.execute(
         """
         UPDATE mail_events
-        SET status = 'pending'
+        SET status = 'pending', next_retry_at = ''
         WHERE mail_id = ? AND status = 'failed'
         """,
         (mail_id,),

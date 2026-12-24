@@ -178,6 +178,7 @@ def make_test_env() -> tuple[PortalConfig, Any, _TestEnvGuard]:
             db_path=root / "unused.db",
             upload_dir=root / "uploads",
             mailbox_dir=root / "mailbox",
+            mail_transport="fixture",
             secret_key="test-secret-key-for-unit-tests",
         )
         guard = _TestEnvGuard(tmp, base_pg_url=base_url, schema_name=schema)
@@ -187,6 +188,7 @@ def make_test_env() -> tuple[PortalConfig, Any, _TestEnvGuard]:
             db_path=root / "test.db",
             upload_dir=root / "uploads",
             mailbox_dir=root / "mailbox",
+            mail_transport="fixture",
             secret_key="test-secret-key-for-unit-tests",
         )
         guard = _TestEnvGuard(tmp)

@@ -244,10 +244,56 @@ def change_meeting(conn, config, ctx, meeting_id, *, version, fields=None):
         _refresh_series_completion_state(conn, meeting["series_id"], now)
         update_activity_state(conn, entity_type="assignment", entity_id=meeting_id,
                               current_state="Cancelled" if fields is None else "Rescheduled")
-        if fields is not None and fields["mentor"] != meeting["assigned_mentor_id"]:
+        if fields is None:
+            enqueue_mail_events(
+                conn, config,
+                event_type="mentoring_cancelled",
+                event_key=f"mentoring_cancel:{meeting_id}:{now}",
+                recipient_person_ids=[meeting["assigned_mentor_id"]],
+                subject=f"Mentoring session cancelled · {meeting['subject']}",
+                next_action="No session is scheduled for this slot. Check your calendar for updates.",
+                deep_link="/council/mentoring",
+                due_date=meeting["meeting_date"],
+                details_lines=[f"Original slot: {meeting['meeting_date']} • {meeting['slot']} • {meeting['venue']}"],
+            )
+        elif fields["mentor"] != meeting["assigned_mentor_id"]:
             record_activity(conn, person_id=fields["mentor"], action_label="Mentoring session",
                             entity_type="assignment", entity_id=meeting_id,
                             link_url="/council/mentoring", current_state="Scheduled")
+            enqueue_mail_events(
+                conn, config,
+                event_type="mentoring_reassigned",
+                event_key=f"mentoring_reassigned:{meeting_id}:{now}",
+                recipient_person_ids=[meeting["assigned_mentor_id"]],
+                subject=f"Mentoring session reassigned · {updated.get('subject', meeting['subject'])}",
+                next_action="This mentoring session has been reassigned to another mentor.",
+                deep_link="/council/mentoring",
+                due_date=updated["meeting_date"],
+                details_lines=[f"Slot: {updated['meeting_date']} • {updated['slot']} • {updated['venue']}"],
+            )
+            enqueue_mail_events(
+                conn, config,
+                event_type="scheduled",
+                event_key=f"mentoring_sched:{meeting_id}:{now}",
+                recipient_person_ids=[fields["mentor"]],
+                subject=f"Mentoring session · {updated.get('subject', meeting['subject'])}",
+                next_action="Review your schedule in the portal.",
+                deep_link="/council/mentoring",
+                due_date=updated["meeting_date"],
+                details_lines=[updated["slot"], updated["venue"]],
+            )
+        else:
+            enqueue_mail_events(
+                conn, config,
+                event_type="mentoring_rescheduled",
+                event_key=f"mentoring_resched:{meeting_id}:{now}",
+                recipient_person_ids=[fields["mentor"]],
+                subject=f"Mentoring session updated · {updated.get('subject', meeting['subject'])}",
+                next_action="Check the updated time or venue on your calendar.",
+                deep_link="/council/mentoring",
+                due_date=updated["meeting_date"],
+                details_lines=[f"Updated slot: {updated['meeting_date']} • {updated['slot']} • {updated['venue']}"],
+            )
 
 
 def mark_meeting_done(

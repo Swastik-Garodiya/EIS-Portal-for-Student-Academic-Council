@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from datetime import timedelta, timezone
+from email.utils import formataddr
 from pathlib import Path
 
 try:
@@ -200,11 +201,17 @@ class PortalConfig:
             "EUROTOOLS_MAIL_SENDER", "Student Academic Council <council-noreply@eis-sikar.example.edu>"
         )
     )
-    mail_transport: str = field(default_factory=lambda: "smtp")
-    smtp_host: str = field(default_factory=lambda: os.getenv("SMTP_HOST") or "smtp.gmail.com")
-    smtp_port: int = field(default_factory=lambda: int(os.getenv("SMTP_PORT") or "587"))
-    smtp_user: str = field(default_factory=lambda: os.environ.get("SMTP_USER", ""))
-    smtp_password: str = field(default_factory=lambda: os.environ.get("SMTP_APP_PASSWORD", ""))
+    mail_transport: str = field(
+        default_factory=lambda: os.environ.get("EUROTOOLS_MAIL_TRANSPORT", "smtp").strip().lower() or "smtp"
+    )
+    smtp_host: str = field(default_factory=lambda: (os.getenv("SMTP_HOST") or "smtp.gmail.com").strip())
+    smtp_port: int = field(default_factory=lambda: int((os.getenv("SMTP_PORT") or "587").strip()))
+    smtp_user: str = field(default_factory=lambda: os.environ.get("SMTP_USER", "").strip())
+    smtp_password: str = field(default_factory=lambda: os.environ.get("SMTP_APP_PASSWORD", "").strip(), repr=False)
+    smtp_from_name: str = field(
+        default_factory=lambda: os.environ.get("SMTP_FROM_NAME", "Student Academic Council").strip()
+        or "Student Academic Council"
+    )
     academic_year: str = CURRENT_ACADEMIC_YEAR
     # Configurable defaults from "Proposed" items in the production brief
     allow_next_chapter_while_pending: bool = True
@@ -223,3 +230,13 @@ class PortalConfig:
     @property
     def google_oauth_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret)
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_user and self.smtp_password)
+
+    @property
+    def effective_sender(self) -> str:
+        if self.smtp_user:
+            return formataddr((self.smtp_from_name, self.smtp_user))
+        return self.school_sender

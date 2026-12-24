@@ -3,6 +3,7 @@
 import json
 from uuid import uuid4
 
+from council_portal.config import SENIOR_ROLES
 from council_portal.db import get_setting, set_setting, transaction, utc_now_iso
 from council_portal.domain import validate_date_iso
 from council_portal.initial_tasks import (
@@ -10,7 +11,7 @@ from council_portal.initial_tasks import (
     SAFEGUARD_NOTE, SUBMITTING_ROLES, TASKS, TRACKED_ROLES, score_band, suggested_case,
 )
 from council_portal.services.auth_service import record_activity, record_audit
-from council_portal.services.mail_service import enqueue_mail_events
+from council_portal.services.mail_service import enqueue_mail_events, get_active_role_person_ids
 from council_portal.web.handlers_ops import page
 from council_portal.web.router import Response
 from council_portal.web.templates import element, field, form, hidden, panels, role_label, table
@@ -327,6 +328,21 @@ def register_initial_task_routes(router):
                 record_activity(conn, person_id=req.ctx.person_id, action_label=f"Initial task: {TASKS[role]['title']}",
                                 entity_type="initial_task", entity_id=task_id, link_url=BASE,
                                 current_state="Submitted for review")
+                reviewer_roles = ["research_sec"] if role == "analyst" else list(SENIOR_ROLES)
+                reviewer_ids = [
+                    pid for pid in get_active_role_person_ids(conn, year, reviewer_roles) if pid != req.ctx.person_id
+                ]
+                if reviewer_ids:
+                    enqueue_mail_events(
+                        conn, req.config,
+                        event_type="initial_task_submitted",
+                        event_key=f"initial_submit:{task_id}:{now}",
+                        recipient_person_ids=reviewer_ids,
+                        subject=f"Initial task submitted for review: {req.ctx.full_name} ({TASKS[role]['title']})",
+                        next_action="Open Initial Tasks in the portal to review this submission.",
+                        deep_link=f"{BASE}/view/{task_id}",
+                        due_date=due_for(conn, role),
+                    )
         return Response.redirect(BASE)
 
     @router.get(BASE + "/view/{task_id}")
@@ -391,6 +407,25 @@ def register_initial_task_routes(router):
             record_audit(conn, actor_person_id=req.ctx.person_id, action="initial_task_reviewed", entity_type="initial_task",
                          entity_id=row["task_id"], changed_fields={"status": decision},
                          effective_owner_person_id=row["person_id"])
+            details = []
+            if result.get("total") is not None:
+                details.append(f"Score: {result['total']} / 100 ({result.get('band', '')})".rstrip(" ()"))
+            if comment:
+                details.append(f"Reviewer's comment: {comment}")
+            enqueue_mail_events(
+                conn, req.config,
+                event_type=f"initial_task_{decision}",
+                event_key=f"initial_review:{row['task_id']}:{decision}:{now}",
+                recipient_person_ids=[row["person_id"]],
+                subject=f"Initial task {STATUS_LABELS[decision].lower()}: {TASKS[row['role_code']]['title']}",
+                next_action=(
+                    "Open your dashboard to view your feedback and next steps."
+                    if decision == "accepted"
+                    else "Open Initial Tasks in the portal, make the requested changes, and resubmit."
+                ),
+                deep_link=BASE,
+                details_lines=details or None,
+            )
         return Response.redirect(BASE)
 
     @router.post(BASE + "/cases")
@@ -456,6 +491,21 @@ def register_initial_task_routes(router):
                 )
             record_activity(conn, person_id=mentor, action_label="Basic Tutor Test", entity_type="initial_task",
                             entity_id=task_id, link_url=BASE, current_state=STATUS_LABELS[result])
+            note_text = req.form_one("note").strip()
+            enqueue_mail_events(
+                conn, req.config,
+                event_type="tutor_test_result",
+                event_key=f"tutor_test_manual:{task_id}:{result}:{now}",
+                recipient_person_ids=[mentor],
+                subject=f"Basic Tutor Test result: {STATUS_LABELS[result]}",
+                next_action=(
+                    "Open your dashboard to see your updated status."
+                    if result == "passed"
+                    else "Open Tutor Test in the portal to take the test again."
+                ),
+                deep_link="/council/tutor-test",
+                details_lines=[f"Feedback: {note_text}"] if note_text else None,
+            )
         return Response.redirect(BASE)
 
     @router.post(BASE + "/settings")
