@@ -207,16 +207,13 @@ class Router:
                 if asset.is_file():
                     ctype, _ = mimetypes.guess_type(str(asset))
                     data = asset.read_bytes()
-                    headers = [
-                        ("Content-Type", ctype or "application/octet-stream"),
-                        ("Content-Length", str(len(data))),
-                    ]
-                    if rel in {"portal-react.js", "portal.css"}:
-                        from council_portal.web.templates import static_url
-
-                        if f"{path}?{query_str}" == static_url(rel):
-                            headers.append(("Cache-Control", "public, max-age=31536000, immutable"))
-                    start_response("200 OK", headers)
+                    start_response(
+                        "200 OK",
+                        [
+                            ("Content-Type", ctype or "application/octet-stream"),
+                            ("Content-Length", str(len(data))),
+                        ],
+                    )
                     return [data]
             start_response("404 Not Found", [("Content-Type", "text/plain")])
             return [b"Not Found"]

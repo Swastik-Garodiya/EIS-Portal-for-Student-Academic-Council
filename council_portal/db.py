@@ -355,11 +355,7 @@ def apply_migrations(config: PortalConfig) -> list[str]:
             """
         )
         mig_dir = MIGRATIONS_DIR / "postgres" if config.is_postgres else MIGRATIONS_DIR
-        applied = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations").fetchall()}
         for mf in sorted(mig_dir.glob("*.sql")):
-            if mf.name in applied:
-                continue
-            # Recheck pending versions under the lock in case another worker just applied them.
             # SQLite must rebuild persons to remove the UNIQUE legacy login column.
             rebuild_persons = not config.is_postgres and mf.name == "007_google_only_login.sql"
             if rebuild_persons:

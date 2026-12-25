@@ -1,0 +1,40 @@
+/* Single source of truth for Eurotools Council design tokens.
+   School's final colour palette can be updated in this file alone. */
+:root {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Neutral provisional palette (awaiting school confirmation) */
+  --color-bg: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f0f2f5;
+  --color-border: #d5dbe3;
+  --color-border-strong: #9aa5b4;
+
+  --color-text: #18202c;
+  --color-text-muted: #4b5565;
+
+  --color-accent: #1d4ed8;
+  --color-accent-hover: #1e40af;
+  --color-accent-contrast: #ffffff;
+  --color-focus: #0284c7;
+
+  --color-success-bg: #dcfce7;
+  --color-success-text: #166534;
+  --color-warn-bg: #fef3c7;
+  --color-warn-text: #92400e;
+  --color-danger-bg: #fee2e2;
+  --color-danger-text: #991b1b;
+  --color-info-bg: #e0f2fe;
+  --color-info-text: #075985;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --max-width: 1200px;
+}
